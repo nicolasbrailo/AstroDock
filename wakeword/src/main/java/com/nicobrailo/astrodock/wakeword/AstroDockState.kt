@@ -28,9 +28,27 @@ data class AstroDockState(
         const val ACTION_REQUEST_STATE = "com.nicobrailo.astrodock.action.REQUEST_STATE"
         const val EXTRA_STATE = "state"
         // The other way: the wake word was heard and what follows is being
-        // recorded (true), or that is over (false), for the slideshow to show
+        // recorded (true), or that is over (false), for the slideshow to show.
+        // With EXTRA_ID, the id that the recording will have, a Long that goes
+        // up by one with every wake word.
         const val ACTION_LISTENING = "com.nicobrailo.astrodock.action.LISTENING"
         const val EXTRA_LISTENING = "listening"
+        // What was said after the wake word, recorded, for AstroDock to send
+        // on to zmw_homeboard: a WAV file in UTTERANCES_DIR, under filesDir,
+        // which both processes can read, being one app. AstroDock deletes it
+        // once sent. It also ends the listening, as a false EXTRA_LISTENING
+        // would.
+        const val ACTION_UTTERANCE = "com.nicobrailo.astrodock.action.UTTERANCE"
+        const val EXTRA_ID = "id"
+        const val EXTRA_PATH = "path"
+        const val EXTRA_DURATION_MILLIS = "duration_millis"
+        // Why the recording ended: silence or too_long (Utterance.End)
+        const val EXTRA_END = "end"
+        const val UTTERANCES_DIR = "utterances"
+        // The settings changed, for AstroDock to say whether it listens in
+        // its availability record (WakewordSettings.enabledOnDisk)
+        const val ACTION_SETTINGS_CHANGED = "com.nicobrailo.astrodock.action.WAKEWORD_SETTINGS"
+        const val EXTRA_ENABLED = "enabled"
         // Signature level, declared by AstroDock
         const val PERMISSION = "com.nicobrailo.astrodock.permission.STATE"
 

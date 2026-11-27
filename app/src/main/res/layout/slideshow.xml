@@ -253,9 +253,10 @@
         android:textSize="18sp"
         android:visibility="gone" />
 
-    <!-- The wake word was heard and what follows is being recorded
-         (Listening). Darkens the pictures rather than hiding them. Not
-         clickable, so touches go through to the slideshow. -->
+    <!-- From the wake word to its answer (voice/Voice.kt): listening, then
+         waiting, then what was understood and what came of it. Darkens the
+         pictures rather than hiding them. Not clickable, so touches go
+         through to the slideshow. -->
     <FrameLayout
         android:id="@+id/listening"
         android:layout_width="match_parent"
@@ -264,9 +265,13 @@
         android:visibility="gone">
 
         <TextView
+            android:id="@+id/listening_text"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="center"
+            android:gravity="center"
+            android:paddingStart="64dp"
+            android:paddingEnd="64dp"
             android:text="@string/listening"
             android:textColor="@android:color/white"
             android:textSize="56sp" />

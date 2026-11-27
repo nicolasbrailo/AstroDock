@@ -50,6 +50,8 @@ import androidx.preference.PreferenceManager
 import com.nicobrailo.astrodock.mqtt.Command
 import com.nicobrailo.astrodock.mqtt.MqttSettings
 import com.nicobrailo.astrodock.mqtt.StateReporter
+import com.nicobrailo.astrodock.voice.Voice
+import com.nicobrailo.astrodock.voice.VoiceSession
 import com.nicobrailo.astrodock.weather.PlaceCache
 import com.nicobrailo.astrodock.weather.WeatherClient
 import com.nicobrailo.astrodock.weather.WeatherCondition
@@ -186,10 +188,15 @@ class SlideshowController(
     // Whatever is wrong with the broker, in a corner of the home screen
     private val alert: TextView = root.findViewById(R.id.alert)
     private val onAlert: (String?) -> Unit = { showAlert(it) }
-    // The wake word listener recording what is said after the wake word
+    // From the wake word to its answer (Voice)
     private val listening: View = root.findViewById(R.id.listening)
+    private val listeningText: TextView = root.findViewById(R.id.listening_text)
     private val listeningFlash: View = root.findViewById(R.id.listening_flash)
-    private val onListening: (Boolean) -> Unit = { showListening(it, flash = it) }
+    private var voiceShown: VoiceSession.Shown? = null
+    private val onVoice: (VoiceSession.Shown?) -> Unit = {
+        // The flash is for the wake word, not for what follows it
+        showVoice(it, flash = it?.phase == VoiceSession.Phase.LISTENING && voiceShown?.phase != VoiceSession.Phase.LISTENING)
+    }
     // What was last reported, so the same picture isn't republished every time
     // the overlay is redrawn
     private var reportedPhoto: String? = null
@@ -265,10 +272,10 @@ class SlideshowController(
         reporter.setCommandListener(onCommand)
         // Whatever was announced or ended while it wasn't on screen
         showAnnouncement()
-        // Listening already, as when the screensaver hands over to the home
+        // Under way already, as when the screensaver hands over to the home
         // screen in the middle of it: no flash, which was for the wake word
-        Listening.addListener(onListening)
-        showListening(Listening.active, flash = false)
+        Voice.addListener(onVoice)
+        showVoice(Voice.shown, flash = false)
         // The screensaver is what runs all night, with nobody looking, so it
         // isn't the place to complain about the broker
         if (interactive) reporter.setAlertListener(onAlert)
@@ -311,8 +318,8 @@ class SlideshowController(
         reporter.onSlideshowShown(reporterSource, shown = false, dark = false)
         reporter.clearCommandListener(onCommand)
         reporter.clearAlertListener(onAlert)
-        Listening.removeListener(onListening)
-        showListening(false, flash = false)
+        Voice.removeListener(onVoice)
+        showVoice(null, flash = false)
         nightJob?.cancel()
         setDark(false, COVER_STOP)
         // A grace still running would otherwise keep its line, and its ticker,
@@ -680,9 +687,21 @@ class SlideshowController(
         Log.i(TAG, "Album filter: $filter")
     }
 
-    // Darkens the pictures and says it is listening, after a white flash when
-    // the wake word was just heard, so it is noticed from across the room
-    private fun showListening(on: Boolean, flash: Boolean) {
+    // Darkens the pictures and says where the request is, after a white flash
+    // when the wake word was just heard, so it is noticed from across the room
+    private fun showVoice(shown: VoiceSession.Shown?, flash: Boolean) {
+        voiceShown = shown
+        val on = shown != null
+        if (shown != null) {
+            listeningText.text = voiceText(shown)
+            // What was said, or answered, can be a sentence
+            listeningText.textSize = when (shown.phase) {
+                VoiceSession.Phase.LISTENING, VoiceSession.Phase.WAITING -> VOICE_TEXT_SP
+                else -> VOICE_SENTENCE_SP
+            }
+        }
+        // Only the first stage fades in: the rest change the text in place
+        if (on && listening.visibility == View.VISIBLE && listening.alpha == 1f && !flash) return
         listening.animate().cancel()
         listeningFlash.animate().cancel()
         if (flash) {
@@ -703,6 +722,20 @@ class SlideshowController(
         } else {
             listening.visibility = View.GONE
         }
+    }
+
+    private fun voiceText(shown: VoiceSession.Shown): String = when (shown.phase) {
+        VoiceSession.Phase.LISTENING -> context.getString(R.string.listening)
+        VoiceSession.Phase.WAITING -> context.getString(R.string.voice_waiting)
+        VoiceSession.Phase.HEARD -> context.getString(R.string.voice_heard, shown.text)
+        VoiceSession.Phase.ANSWERED -> shown.text.orEmpty()
+        VoiceSession.Phase.FAILED -> context.getString(
+            when (shown.failure) {
+                VoiceSession.Failure.NOT_SENT -> R.string.voice_not_sent
+                VoiceSession.Failure.NOTHING_UNDERSTOOD -> R.string.voice_nothing_understood
+                else -> R.string.voice_no_answer
+            }
+        )
     }
 
     // Shows the reporter's announcement, which it keeps while no slideshow is
@@ -1239,6 +1272,8 @@ class SlideshowController(
         // and out
         const val FLASH_ALPHA = 0.8f
         const val FLASH_MILLIS = 300L
+        const val VOICE_TEXT_SP = 56f
+        const val VOICE_SENTENCE_SP = 40f
 
         // A swipe moves to the neighbour if it went this fraction of the screen
         // width, or was a fling

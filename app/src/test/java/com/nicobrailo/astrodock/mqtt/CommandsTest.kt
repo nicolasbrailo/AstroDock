@@ -46,6 +46,14 @@ class CommandsTest {
     }
 
     @Test
+    fun recognisesTheVoiceReplies() {
+        assertEquals(CommandKind.VOICE_TRANSCRIPTION, Commands.kind("${prefix}cmd/voice/transcription", prefix))
+        assertEquals(CommandKind.VOICE_RESULT, Commands.kind("${prefix}cmd/voice/result", prefix))
+        // What we send isn't a command
+        assertNull(Commands.kind("${prefix}on_wakeword/recording", prefix))
+    }
+
+    @Test
     fun ignoresTheRest() {
         // The homeboard's own renderer commands
         assertNull(Commands.kind("${prefix}cmd/ambience/set_svg_overlay", prefix))

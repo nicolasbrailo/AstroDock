@@ -295,6 +295,20 @@ All sources are in `app/src/main/java/com/nicobrailo/astrodock/`.
   `cmd/doorbell/ring` (`{"rtsp_urls":{"main":"rtsp://...","sub":"rtsp://..."}}`,
   from zmw_homeboard when the doorbell rings) goes to `DoorbellViewer` (see
   `doorbell/` below).
+  The wake word goes to zmw_homeboard as two events, QoS 1 and not
+  retained, tied together by an id the listener makes as it hears the
+  phrase (a number, one more for each wake word, kept in `wakeword.xml` so
+  it carries on counting after a restart, `WakewordSettings.nextRecordingId`): `<prefix>on_wakeword/triggered` (`{"id","ts"}`, which nothing uses
+  yet) as it is heard, and `<prefix>on_wakeword/recording`
+  (`sendUtterance`: `{"id", "ts", "format": "wav", "sample_rate",
+  "duration_ms", "end", "audio_b64"}`, base64 because zmw's services drop
+  anything that isn't JSON, 8s at most so under 350 KB) with what was said
+  after it, unless nothing was. The prefix in the topic is who asks, as
+  zmw_homeboard takes the first topic level as the device's id. The replies
+  come back as `cmd/voice/transcription` (`{"id","text"}`) and
+  `cmd/voice/result` (`{"id","msg"}`), which go to `Voice` (see `voice/`
+  below). The
+  `availability` record says `"voice": true` while the wake word is on.
   Nothing on screen depends on MQTT, so a broker that can't be reached would
   only show up in the log: the reporter therefore keeps an `alert` (the last
   thing that went wrong, null while it's fine) and the home screen shows it in
@@ -605,6 +619,22 @@ All sources are in `app/src/main/java/com/nicobrailo/astrodock/`.
   URI now, but alarms from the version that took a typed link still parse. Reading sessions needs notification access;
   without it the Alarms app says so in red, and an alarm can only wake the app
   or open its link. `tools/push-config.sh` doesn't handle alarms.
+- `voice/`: a request from the wake word to its answer, as the slideshow
+  shows it over the pictures. `VoiceSession` (pure, unit tested) is its
+  stages: listening ("I'm listening…", after a white flash), waiting ("…")
+  once the recording is sent, heard (what zmw_speech_to_text understood, in
+  quotes), answered (the result) and failed ("Can't reach the assistant"
+  with no broker connection, "No answer from the assistant" after 15s
+  without a reply, "Sorry, I didn't catch that" for an empty transcription).
+  Each has a deadline after which the overlay goes; a transcription with no
+  result after it goes quietly after 10s, since there may be no result to
+  wait for. Replies to any request but the one on screen are dropped, so a
+  slow one can't land on the next. `Voice` holds the one session for the
+  process, since the home screen and the screensaver hand over in the middle
+  of it, and `VoiceReceiver` takes the listener's broadcasts: listening, the
+  recording (which `StateReporter.sendUtterance` publishes and then deletes;
+  `sendWakewordTriggered` tells of the wake word as listening starts),
+  and the settings changing.
 - `UpdateReceiver.kt`: puts things back after the app is updated
   (`MY_PACKAGE_REPLACED`), since an update from the Apps tab has no adb to
   run `tools/setup-device.sh` with. It presses Home, if AstroDock is still the
@@ -760,31 +790,53 @@ All sources are in `app/src/main/java/com/nicobrailo/astrodock/`.
 
 The wake word listener lives in `wakeword/`, a library module that `app/`
 includes, and runs in a process of its own, `:wakeword` (its screen, service
-and receiver all do), so Vosk's native code can't take the home screen down,
-as the calls are in `:call`. It has to be part of AstroDock rather than an
-app of its own: the Portal silences the microphone of any app without an
-activity in front (see the platform notes), and it is AstroDock's home
-screen or screensaver that is in front whenever it should listen. It
-knows nothing of the rest of AstroDock but its state broadcast
-(`AstroDockState`, whose names must match `StateBroadcast`'s). Its sources
+and receiver all do), so TensorFlow Lite's native code can't take the home
+screen down, as the calls are in `:call`. It has to be part of AstroDock
+rather than an app of its own: the Portal silences the microphone of any app
+without an activity in front (see the platform notes), and it is AstroDock's
+home screen or screensaver that is in front whenever it should listen. It
+knows nothing of the rest of AstroDock but its broadcasts (`AstroDockState`,
+whose names must match `StateBroadcast`'s). The phrase is "hey rhasspy", a
+pretrained openWakeWord model, for want of a "hey portal" one. Its sources
 are in `wakeword/src/main/java/com/nicobrailo/astrodock/wakeword/`:
 - `ListenerService.kt`: a foreground service that runs while the wake word is
   switched on or its screen is open, receives the broadcasts (a receiver in
   the manifest wouldn't get them), and opens the microphone only while
-  `ListenGate` allows. It recognises with Vosk, on the CPU, since the
-  Portal's own wake word is gone (see the platform notes), given a grammar of
-  just "hey portal" and "[unk]", and an utterance holding the phrase
-  (`WakeWord.heard`, unit tested) plays `Chime`, two notes made in code (unit
-  tested). Every utterance is logged with each word's confidence, which is
-  what tells a false alarm or a miss, and the level every 3s. A microphone
-  that fails to open (another app has it) is tried again after 10s.
-  `START_STICKY`, and `StartReceiver` starts it again after a boot or an
-  update.
-- `MicReader.kt`: reads the microphone on a thread and feeds Vosk, as Vosk's
-  own `SpeechService` would, and measures the level (`dbfs`, unit tested),
-  which is what tells a microphone giving silence from a phrase not
-  recognised. Its source is a setting (voice recognition by default, which
-  works on the Portal+).
+  `ListenGate` allows. The samples go through `WakeWordDetector` until it
+  hears the phrase, which plays `Chime` (two notes made in code, unit
+  tested), tells AstroDock it is listening (`ACTION_LISTENING`, with the
+  recording's id, which flashes the screen and shows "I'm listening…") and
+  records what follows
+  (`Utterance`). The recording is saved as `last_recording.wav` for the
+  Wake Word screen to play, and, unless nothing was said, as
+  `utterances/<id>.wav`, both in `filesDir`, the second handed to the main
+  process with `ACTION_UTTERANCE` (see `voice/` above) to send on and delete.
+  Scores of 0.1 and over are logged, which is what tuning the threshold goes
+  by, and the level every 3s. A microphone that fails to open (another app
+  has it) is tried again after 10s. `START_STICKY`, and `StartReceiver`
+  starts it again after a boot or an update.
+- `WakeWordDetector.kt` (unit tested with fake models): openWakeWord's
+  pipeline (v0.5.1, `utils.py`), which is what its models were trained on:
+  every 80ms chunk gives a mel spectrogram (scaled as openWakeWord scales
+  it), an embedding of the last 76 frames, and the phrase model's score on
+  the last 16 embeddings; 0.5 (the threshold setting) counts as heard, once
+  per phrase (`WakeWordTrigger`). The embedding is most of the cost (about
+  17ms of every 80 on a Portal+, some 21% of a core in all), so while the
+  room is quiet (`Quiet`: 10 dB over a noise floor that follows the level
+  down at once and up slowly) no model runs; the chunks are kept, and the
+  first loud one has the last 26 processed before it, so the scores are the
+  same as if nothing had been skipped. Typing is loud enough to count, so in
+  an office this saves little. `WakeWordModels.kt` runs the three models
+  with TensorFlow Lite (one thread each, direct buffers, since its array
+  marshalling cost more than the models).
+- `Utterance.kt` (unit tested): what is said after the wake word, endpointed
+  by the level against the detector's noise floor: it ends 0.8s after speech
+  stops, after 3s if nothing is said, and at 8s regardless; the first 0.7s,
+  the chime, is neither speech nor silence. 16 kHz mono 16 bit WAV.
+- `MicReader.kt`: reads the microphone on a thread and measures the level
+  (`dbfs`, unit tested), which is what tells a microphone giving silence from
+  a phrase not recognised. Its source is a setting (voice recognition by
+  default, which works on the Portal+).
 - `ListenGate.kt` (pure, unit tested): it listens only while the camera sees
   somebody (`occupancy.occupied` true, which is the screen's guess on a device
   whose log AstroDock can't read), AstroDock's pictures are on screen
@@ -798,21 +850,23 @@ are in `wakeword/src/main/java/com/nicobrailo/astrodock/wakeword/`:
 - `WakewordActivity.kt` + `res/xml/wakeword_preferences.xml`: the Wake Word
   app in the app list (`LauncherModel.OWN_APPS`), with its own icon and task,
   like the alarms and the calls: the switch for listening in the background
-  (off by default; turning it on asks for the microphone), and, live, what it
-  is doing and why (`ListenerStatus`, which only exists in `:wakeword`), the
-  level, what it hears and when it last heard the phrase, plus the audio
-  source and a button that plays the chime. The settings are in their own
-  file, `wakeword.xml` (`WakewordSettings`), read only by `:wakeword`, since
-  SharedPreferences are cached per process; a file written from outside, over
-  `run-as`, needs the app stopped first, or the process's cached copy is
-  saved back over it. Its resources share the app's namespace once merged, so
+  (off by default; turning it on asks for the microphone), the threshold,
+  and, live, what it is doing and why (`ListenerStatus`, which only exists in
+  `:wakeword`), the level, the score, when it last heard the phrase, and the
+  last recording, which a tap plays, plus the audio source and a button that
+  plays the chime. The settings are in their own file, `wakeword.xml`
+  (`WakewordSettings`), read only by `:wakeword`, since SharedPreferences are
+  cached per process; a file written from outside, over `run-as`, needs the
+  app stopped first, or the process's cached copy is saved back over it. The
+  one exception is the main process reading the switch for its availability
+  record (`enabledOnDisk`, which rereads the file) until `:wakeword` tells
+  it (`ACTION_WAKEWORD_SETTINGS`, sent with the value, since the file may not
+  be written yet). Its resources share the app's namespace once merged, so
   they are named `wakeword_*` or `ic_wakeword*`: an `xml/preferences.xml` of
   its own was replaced by the Slideshow tab's.
-- `build.gradle.kts` downloads the model (`vosk-model-small-en-us-0.15`, 40
-  MB, whose vocabulary has both words) once into Gradle's cache, checks its
-  sha256, and unpacks it into the assets with the `uuid` file Vosk's
-  `StorageService` uses to tell when the copy on the device is out of date.
-  It and Vosk's native library are about 55 MB of AstroDock's APK.
+- `build.gradle.kts` downloads the three models from openWakeWord's v0.5.1
+  release once into Gradle's cache, checks their sha256, and puts them in the
+  assets. The phrase model (`hey_rhasspy_v0.1.tflite`) is CC BY-NC-SA 4.0.
 - The microphone is AstroDock's `RECORD_AUDIO`, which the calls use too, so
   `tools/push-config.sh --calls-enabled false` leaves it granted while the
   wake word is on.

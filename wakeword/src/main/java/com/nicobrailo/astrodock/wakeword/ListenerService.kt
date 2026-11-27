@@ -53,8 +53,9 @@ class ListenerService : Service() {
     private val retry = Runnable { update() }
     private var levelLoggedAt = 0L
     // Between hearing the wake word and the end of what is said after it,
-    // while AstroDock shows that it is listening
-    private var recording = false
+    // while AstroDock shows that it is listening: the id that AstroDock's
+    // events about it, and the replies to them, carry. Null otherwise.
+    private var recordingId: Long? = null
 
     private val stateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -195,7 +196,7 @@ class ListenerService : Service() {
         mic = null
         micSource = null
         // A recording cut short: AstroDock is told it's over
-        if (recording) recorded(null)
+        if (recordingId != null) recorded(null)
         if (wasOpen) {
             ListenerStatus.level(null)
             Log.i(TAG, "Stopped listening")
@@ -210,6 +211,8 @@ class ListenerService : Service() {
         private var detector = WakeWordDetector(models)
         private var trigger = WakeWordTrigger()
         private var utterance: Utterance? = null
+        // The id of the recording under way
+        private var utteranceId = 0L
         private var reportedAt = SystemClock.elapsedRealtime()
         private var wasSkipping = false
 
@@ -222,8 +225,10 @@ class ListenerService : Service() {
             val processed = detector.chunksProcessed
             val scores = detector.accept(samples, count)
             for (score in scores) {
-                if (onScore(score)) {
+                val id = onScore(score)
+                if (id != null) {
                     utterance = Utterance(detector.noiseFloor ?: DEFAULT_FLOOR_DB)
+                    utteranceId = id
                     // The rest of this read is lost, a tenth of a second at most
                     return
                 }
@@ -242,22 +247,23 @@ class ListenerService : Service() {
             }
         }
 
-        // Whether this score is the wake word
-        private fun onScore(score: Float): Boolean {
+        // The new recording's id if this score is the wake word, else null
+        private fun onScore(score: Float): Long? {
             val heard = trigger.offer(score, threshold)
+            val id = if (heard) WakewordSettings.nextRecordingId(this@ListenerService) else null
             // The near misses too, which is what tuning the threshold goes by
             if (score >= LOG_SCORE) Log.d(TAG, "Score %.2f".format(score))
             main.post {
                 ListenerStatus.score(score)
-                if (heard) {
-                    Log.i(TAG, "Heard the wake word, score %.2f".format(score))
+                if (id != null) {
+                    Log.i(TAG, "Heard the wake word, score %.2f, recording $id".format(score))
                     chime.play()
                     ListenerStatus.heard(score)
-                    recording = true
-                    sendListening(true)
+                    recordingId = id
+                    sendListening(true, id)
                 }
             }
-            return heard
+            return id
         }
 
         private fun finish(done: Utterance) {
@@ -265,31 +271,73 @@ class ListenerService : Service() {
             // The windows hold sound from before the recording
             detector = WakeWordDetector(models)
             trigger = WakeWordTrigger()
-            val file = File(filesDir, LAST_RECORDING)
+            val wav = Utterance.wav(done.pcm(), WakeWordDetector.SAMPLE_RATE)
             try {
-                file.writeBytes(Utterance.wav(done.pcm(), WakeWordDetector.SAMPLE_RATE))
+                File(filesDir, LAST_RECORDING).writeBytes(wav)
             } catch (e: IOException) {
                 Log.w(TAG, "Can't save the recording", e)
             }
             Log.i(TAG, "Recorded %d ms, ended by %s".format(done.durationMillis, done.end))
-            main.post { recorded(done) }
+            // Nothing said is nothing to send
+            val id = utteranceId
+            val file = if (done.end == Utterance.End.NOTHING_SAID) null else saveToSend(id, wav)
+            main.post { recorded(done, id, file) }
         }
     }
 
-    // A recording ended, null if cut short by the microphone closing
-    private fun recorded(done: Utterance?) {
-        if (!recording) return
-        recording = false
-        sendListening(false)
+    // A copy of the recording for AstroDock to send and then delete, named
+    // by its id. Null if it can't be written. On the microphone's thread.
+    private fun saveToSend(id: Long, wav: ByteArray): File? {
+        val file = File(File(filesDir, AstroDockState.UTTERANCES_DIR), "$id.wav")
+        return try {
+            file.parentFile?.mkdirs()
+            file.writeBytes(wav)
+            file
+        } catch (e: IOException) {
+            Log.w(TAG, "Can't save the recording to send", e)
+            null
+        }
+    }
+
+    // A recording ended, null if cut short by the microphone closing; file
+    // is the copy to send, if there is one
+    private fun recorded(done: Utterance?, id: Long? = recordingId, file: File? = null) {
+        // Not the one AstroDock was told of: the microphone closed first
+        if (id == null || id != recordingId) {
+            file?.delete()
+            return
+        }
+        recordingId = null
+        if (done != null && file != null) {
+            sendUtterance(id, file, done)
+        } else {
+            sendListening(false, id)
+        }
         if (done != null) ListenerStatus.recorded(done.durationMillis, done.end!!.name.lowercase())
     }
 
+    // Hands the recording to AstroDock, which sends it on and shows that it
+    // is waiting for the answer
+    private fun sendUtterance(id: Long, file: File, done: Utterance) {
+        Log.i(TAG, "Handing over recording $id")
+        sendBroadcast(
+            Intent(AstroDockState.ACTION_UTTERANCE)
+                .setPackage(AstroDockState.ASTRODOCK_PACKAGE)
+                .putExtra(AstroDockState.EXTRA_ID, id)
+                .putExtra(AstroDockState.EXTRA_PATH, file.absolutePath)
+                .putExtra(AstroDockState.EXTRA_DURATION_MILLIS, done.durationMillis)
+                .putExtra(AstroDockState.EXTRA_END, done.end!!.name.lowercase()),
+            AstroDockState.PERMISSION,
+        )
+    }
+
     // Tells AstroDock's slideshow to show, or stop showing, that it is listening
-    private fun sendListening(listening: Boolean) {
+    private fun sendListening(listening: Boolean, id: Long) {
         sendBroadcast(
             Intent(AstroDockState.ACTION_LISTENING)
                 .setPackage(AstroDockState.ASTRODOCK_PACKAGE)
-                .putExtra(AstroDockState.EXTRA_LISTENING, listening),
+                .putExtra(AstroDockState.EXTRA_LISTENING, listening)
+                .putExtra(AstroDockState.EXTRA_ID, id),
             AstroDockState.PERMISSION,
         )
     }

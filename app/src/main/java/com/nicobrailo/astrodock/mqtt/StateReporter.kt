@@ -16,6 +16,7 @@ import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings as AndroidSettings
+import android.util.Base64
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.nicobrailo.astrodock.BuildConfig
@@ -36,6 +37,8 @@ import com.nicobrailo.astrodock.immich.AlbumFilter
 import com.nicobrailo.astrodock.immich.ImmichPictureInfo
 import com.nicobrailo.astrodock.presence.PortalLog
 import com.nicobrailo.astrodock.presence.PortalPresence
+import com.nicobrailo.astrodock.voice.Voice
+import com.nicobrailo.astrodock.wakeword.WakewordSettings
 import com.nicobrailo.astrodock.weather.millisToNextHour
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -56,6 +59,7 @@ import org.eclipse.paho.client.mqttv3.persist.MemoryPersistence
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
+import java.io.File
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.time.Instant
@@ -81,8 +85,12 @@ import kotlin.math.abs
 //
 // It also subscribes to <prefix>cmd/# and carries out the commands that mean
 // something here (see Command.kt): the screen ones itself, the slideshow ones
-// through whichever slideshow is on screen, and the call ones through
-// CallRouter.
+// through whichever slideshow is on screen, the call ones through
+// CallRouter, and the replies to a voice request through Voice.
+//
+// And it tells zmw_homeboard of the wake word, on <prefix>on_wakeword/triggered
+// as it is heard and <prefix>on_wakeword/recording with what was said after it
+// (sendUtterance), not retained.
 //
 // It also reads every device's availability record (`+/availability`), which
 // is the list of devices that can be called, and sends the call messages to
@@ -175,6 +183,13 @@ class StateReporter private constructor(private val context: Context) {
     // And whether it said we play audio announcements
     @Volatile
     private var advertisedAudio: Boolean? = null
+    // And whether it said the wake word listens
+    @Volatile
+    private var advertisedVoice: Boolean? = null
+    // The wake word switch, as ":wakeword" last said; until it says, it is
+    // read from its settings file
+    @Volatile
+    private var wakewordEnabled: Boolean? = null
     private val recheck = Runnable { publishState() }
     private val publishNow = Runnable { publishState(force = false, now = true) }
 
@@ -248,6 +263,7 @@ class StateReporter private constructor(private val context: Context) {
             (advertisedAudio != null && audio != advertisedAudio)) {
             publish(RetainedTopics.AVAILABILITY, availabilityPayload(online = true))
         }
+        wakewordChanged(null)
 
         val newSettings = MqttSettings.load(context)
         // The home screen and the screensaver both call this as they appear,
@@ -373,6 +389,87 @@ class StateReporter private constructor(private val context: Context) {
                     isRetained = false
                 })
             } catch (e: MqttException) {
+                Log.w(TAG, "Can't send $topic", e)
+            }
+        }
+        return true
+    }
+
+    // The wake word was switched on or off (from ":wakeword", null to read
+    // its settings file), which the availability record says
+    fun wakewordChanged(enabled: Boolean?) {
+        if (enabled != null) wakewordEnabled = enabled
+        if (advertisedVoice != null && voiceEnabled() != advertisedVoice) {
+            publish(RetainedTopics.AVAILABILITY, availabilityPayload(online = true))
+        }
+    }
+
+    private fun voiceEnabled(): Boolean = wakewordEnabled ?: WakewordSettings.enabledOnDisk(context)
+
+    // The wake word events, for zmw_homeboard, both carrying the id that
+    // ties them together and that the replies carry (a number, one more for
+    // each wake word, see WakewordSettings.nextRecordingId): on_wakeword/triggered as
+    // the wake word is heard ({"id", "ts"}), and on_wakeword/recording with
+    // what was said after it. Our prefix is who is asking, as on every other
+    // topic of ours. QoS 1 and not retained, like a call message: a retained
+    // one would be asked again on every reconnect.
+
+    // The wake word was heard and recording id has started. Nothing comes of
+    // it yet but the event: there is no answer to it.
+    fun sendWakewordTriggered(id: Long) {
+        val payload = JSONObject().put("id", id).put("ts", System.currentTimeMillis() / 1000)
+        if (!sendEvent(ON_WAKEWORD_TRIGGERED) { payload }) Log.i(TAG, "Can't send the wake word $id: not connected")
+    }
+
+    // What was said after the wake word, which zmw_homeboard takes to
+    // zmw_speech_to_text, sending the transcription back with the id on
+    // <prefix>cmd/voice/transcription, then the result on
+    // <prefix>cmd/voice/result. Base64 in JSON, since zmw's services drop
+    // anything that isn't JSON; 8s at most, so under 350 KB.
+    //
+    // The file is deleted once read, sent or not. False if there is no
+    // connection to send it on; a send that fails later only shows in the log,
+    // and the overlay gives up waiting on its own.
+    fun sendUtterance(id: Long, file: File, durationMillis: Long, end: String): Boolean {
+        val sent = sendEvent(ON_WAKEWORD_RECORDING) {
+            try {
+                val wav = file.readBytes()
+                JSONObject()
+                    .put("id", id)
+                    .put("ts", System.currentTimeMillis() / 1000)
+                    .put("format", "wav")
+                    .put("sample_rate", VOICE_SAMPLE_RATE)
+                    .put("duration_ms", durationMillis)
+                    .put("end", end)
+                    .put("audio_b64", Base64.encodeToString(wav, Base64.NO_WRAP))
+            } finally {
+                file.delete()
+            }
+        }
+        if (!sent) {
+            Log.i(TAG, "Can't send recording $id: not connected")
+            file.delete()
+        }
+        return sent
+    }
+
+    // Publishes an event of ours, whose payload build makes on the scope,
+    // since it may take a while. False if there is no connection.
+    private fun sendEvent(topicSuffix: String, build: () -> JSONObject): Boolean {
+        val settings = settings
+        val current = client
+        if (settings == null || current == null || !current.isConnected) return false
+        val topic = settings.topicPrefix + topicSuffix
+        scope.launch {
+            try {
+                val bytes = build().toString().toByteArray()
+                current.publish(topic, MqttMessage(bytes).apply {
+                    qos = CALL_QOS
+                    isRetained = false
+                })
+                Log.i(TAG, "Sent $topic, ${bytes.size} bytes")
+            } catch (e: Exception) {
+                // MqttException, or an IOException building the payload
                 Log.w(TAG, "Can't send $topic", e)
             }
         }
@@ -806,11 +903,24 @@ class StateReporter private constructor(private val context: Context) {
         CommandKind.CALL_RINGING -> callSignal(CallVerb.RINGING, payload)
         // {"rtsp_urls":{"main":"rtsp://...","sub":"rtsp://..."}}. A ring without
         // streams is still a ring.
+        // {"id":12,"text":"turn on the kitchen lights"}
+        CommandKind.VOICE_TRANSCRIPTION -> voiceReply(payload, "text") { id, text -> Command.VoiceTranscription(id, text) }
+        // {"id":12,"msg":"Kitchen lights on"}
+        CommandKind.VOICE_RESULT -> voiceReply(payload, "msg") { id, msg -> Command.VoiceResult(id, msg) }
         CommandKind.DOORBELL_RING -> {
             val streams = JSONObject(payload).optJSONObject("rtsp_urls")
             val urls = streams?.keys()?.asSequence()?.associateWith { streams.optString(it) }.orEmpty()
             Command.DoorbellRing(Doorbell.pickStream(urls))
         }
+    }
+
+    // A reply to sendUtterance: the request's id, a number, and the text
+    // under `key`, which may be empty (nothing understood) but must be there
+    private fun voiceReply(payload: String, key: String, command: (Long, String) -> Command): Command? {
+        val json = JSONObject(payload)
+        val id = json.optLong("id", 0)
+        if (id <= 0 || !json.has(key) || json.isNull(key)) return null
+        return command(id, json.optString(key))
     }
 
     // A device's availability record, or its removal
@@ -877,6 +987,10 @@ class StateReporter private constructor(private val context: Context) {
             }
             // Calls come in with nothing on screen, and bring their own
             is Command.CallSignal -> CallRouter.get(context).onSignal(command)
+            // Kept by Voice, which every slideshow shows, so they aren't lost
+            // in a handover
+            is Command.VoiceTranscription -> Voice.transcription(command.id, command.text)
+            is Command.VoiceResult -> Voice.result(command.id, command.message)
             // So does the doorbell. Without a viewer or a stream, saying so is
             // all that's left, and that only shows over a slideshow.
             is Command.DoorbellRing -> {
@@ -1262,6 +1376,8 @@ class StateReporter private constructor(private val context: Context) {
         advertisedCalls = calls
         val audio = MqttSettings.audioAnnouncementsAllowed(context)
         advertisedAudio = audio
+        val voice = voiceEnabled()
+        advertisedVoice = voice
         return payload
             .put("started_at_iso", DateTimeFormatter.ISO_INSTANT.format(Instant.ofEpochSecond(startedAt)))
             .put("ip", ipAddress() ?: JSONObject.NULL)
@@ -1271,6 +1387,8 @@ class StateReporter private constructor(private val context: Context) {
             // Whether announce_audio plays anything, so senders know where to
             // send it (zmw_homeboard only lists devices that say so)
             .put("announce_audio", audio)
+            // Whether the wake word listens, so sends on_wakeword/*
+            .put("voice", voice)
     }
 
     // The address of whichever interface is carrying traffic; there's no
@@ -1325,6 +1443,10 @@ class StateReporter private constructor(private val context: Context) {
         private const val TAG = "StateReporter"
         private const val QOS = 0
         private const val CALL_QOS = 1
+        private const val ON_WAKEWORD_TRIGGERED = "on_wakeword/triggered"
+        private const val ON_WAKEWORD_RECORDING = "on_wakeword/recording"
+        // What the wake word listener records at (WakeWordDetector.SAMPLE_RATE)
+        private const val VOICE_SAMPLE_RATE = 16000
         // A UUID is 36; anything much longer isn't one of ours
         private const val MAX_CALL_ID = 64
         // The broker drops a client after one and a half of these without a

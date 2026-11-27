@@ -25,9 +25,24 @@ object StateBroadcast {
     const val EXTRA_STATE = "state"
     const val PERMISSION = "com.nicobrailo.astrodock.permission.STATE"
     // The other way, from the wake word listener: it is recording what is
-    // said after the wake word (true), or that is over (false). See Listening.
+    // said after the wake word (true), or that is over (false), with EXTRA_ID,
+    // the id that the recording will have (a Long, one more for each wake
+    // word). See Voice.
     const val ACTION_LISTENING = "com.nicobrailo.astrodock.action.LISTENING"
     const val EXTRA_LISTENING = "listening"
+    // A recording of what was said after the wake word, to send on (see
+    // StateReporter.sendUtterance): a WAV file, deleted once sent. It also
+    // means the listening is over.
+    const val ACTION_UTTERANCE = "com.nicobrailo.astrodock.action.UTTERANCE"
+    const val EXTRA_ID = "id"
+    const val EXTRA_PATH = "path"
+    const val EXTRA_DURATION_MILLIS = "duration_millis"
+    const val EXTRA_END = "end"
+    // The wake word's settings changed, so the availability record may need
+    // to say something else
+    const val ACTION_WAKEWORD_SETTINGS = "com.nicobrailo.astrodock.action.WAKEWORD_SETTINGS"
+    // Whether the wake word is switched on
+    const val EXTRA_ENABLED = "enabled"
 
     fun send(context: Context, state: JSONObject) {
         val intent = Intent(ACTION_STATE).putExtra(EXTRA_STATE, state.toString())

@@ -223,12 +223,15 @@
         </receiver>
 
         <!-- The wake word listener (wakeword/, in its own process) saying it
-             is recording, for the slideshow to show (Listening) -->
+             is recording, handing over what it recorded, or that its
+             settings changed (voice/Voice.kt) -->
         <receiver
-            android:name=".ListeningReceiver"
+            android:name=".voice.VoiceReceiver"
             android:exported="false">
             <intent-filter>
                 <action android:name="com.nicobrailo.astrodock.action.LISTENING" />
+                <action android:name="com.nicobrailo.astrodock.action.UTTERANCE" />
+                <action android:name="com.nicobrailo.astrodock.action.WAKEWORD_SETTINGS" />
             </intent-filter>
         </receiver>
 

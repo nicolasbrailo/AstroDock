@@ -12,7 +12,9 @@ import com.nicobrailo.astrodock.immich.AlbumFilter
 // pictures from disk, so it has nothing to say about Immich albums. The call
 // ones aren't from the spec either: they are how two devices set up a call
 // (see call/Calls.kt and CALLING.md). Nor is doorbell/ring, which zmw_homeboard
-// sends when someone rings at the door (see doorbell/Doorbell.kt).
+// sends when someone rings at the door (see doorbell/Doorbell.kt), nor the
+// voice ones, its replies to what was said after the wake word (see
+// StateReporter.sendUtterance and voice/Voice.kt).
 sealed interface Command {
     object Next : Command
     object Previous : Command
@@ -42,6 +44,10 @@ sealed interface Command {
         // The URL carries the camera's password, which has no place in a log
         override fun toString() = "DoorbellRing(${if (rtspUrl == null) "no stream" else "with a stream"})"
     }
+    // What zmw_speech_to_text understood of request id; empty for nothing
+    data class VoiceTranscription(val id: Long, val text: String) : Command
+    // What came of request id, to show
+    data class VoiceResult(val id: Long, val message: String) : Command
     data class CallSignal(
         val verb: CallVerb,
         val callId: String,
@@ -69,6 +75,8 @@ enum class CommandKind {
     CALL_HANGUP,
     CALL_RINGING,
     DOORBELL_RING,
+    VOICE_TRANSCRIPTION,
+    VOICE_RESULT,
 }
 
 object Commands {
@@ -92,6 +100,8 @@ object Commands {
             "cmd/call/hangup" -> CommandKind.CALL_HANGUP
             "cmd/call/ringing" -> CommandKind.CALL_RINGING
             "cmd/doorbell/ring" -> CommandKind.DOORBELL_RING
+            "cmd/voice/transcription" -> CommandKind.VOICE_TRANSCRIPTION
+            "cmd/voice/result" -> CommandKind.VOICE_RESULT
             else -> null
         }
     }
