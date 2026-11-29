@@ -79,6 +79,19 @@ class RandomAlbumPickerTest {
         assertEquals(3, source.albumListFetches) // Retried at every album while failing
     }
 
+    @Test
+    fun skipAlbumMovesOnToAnotherAlbum() = runTest {
+        val albums = mapOf(album(5), album(5), album(5))
+        val picker = RandomAlbumPicker(FakeSource(albums), 0, 0, random = Random(7))
+        val byPicture = albums.flatMap { (a, pics) -> pics.map { it to a } }.toMap()
+        val first = byPicture.getValue(picker.next().id)
+        picker.skipAlbum()
+        val second = byPicture.getValue(picker.next().id)
+        assertTrue("Stayed in the same album", first != second)
+        // Only the one pick: the new album carries on as usual
+        assertEquals(second, byPicture.getValue(picker.next().id))
+    }
+
     @Test(expected = ImmichException::class)
     fun failsIfNoAlbumHasPictures() = runTest {
         RandomAlbumPicker(FakeSource(mapOf(album(0, assetCount = 3))), 0, 0).next()

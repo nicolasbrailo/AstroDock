@@ -4,7 +4,10 @@ import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Rect
 import android.os.PowerManager
 import android.os.SystemClock
@@ -89,6 +92,8 @@ import kotlin.math.sign
 //   off.
 // - If the user asked for it, the screen goes dark during the night hours
 //   (see checkNight), a little after they last touched it.
+// - While the screen is off, nothing moves or is fetched (see onScreen), and
+//   when it comes back on the slideshow starts a new album.
 //
 // The picture on screen (cur) and its neighbours (prev, next) each have their
 // own view, kept one screen width to either side, so a neighbour can slide in
@@ -205,6 +210,19 @@ class SlideshowController(
     private val portalState = PortalState(context)
     private var portalStateJob: Job? = null
 
+    // Whether the screen is on, while started. The screensaver can run with it
+    // off (the system starts it so after a lock), and would otherwise carry on
+    // fetching pictures nobody sees.
+    private var screenOn = true
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            when (intent.action) {
+                Intent.ACTION_SCREEN_ON -> onScreen(true)
+                Intent.ACTION_SCREEN_OFF -> onScreen(false)
+            }
+        }
+    }
+
     // Swipe state
     private var dragging = false
     private var downX = 0f
@@ -281,16 +299,6 @@ class SlideshowController(
         if (interactive) reporter.setAlertListener(onAlert)
 
         nowPlaying.start()
-        // Sound stopping isn't reported, so the panel is re-checked now and then
-        nowPlayingJob?.cancel()
-        nowPlayingJob = scope.launch {
-            while (true) {
-                updateNowPlaying()
-                delay(NOW_PLAYING_POLL_MILLIS)
-            }
-        }
-
-        startWeather()
 
         // Always cleared first, so turning the setting off takes them away
         showShortcuts(emptyList())
@@ -302,18 +310,100 @@ class SlideshowController(
         if (!state.isConfigured) {
             showStatus(context.getString(R.string.slideshow_not_configured))
             reporter.setError(ERROR_IMMICH, context.getString(R.string.slideshow_not_configured))
+        }
+
+        // These are only delivered to receivers registered in code
+        context.registerReceiver(screenReceiver, IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
+        })
+        screenOn = context.getSystemService(PowerManager::class.java)?.isInteractive != false
+        if (screenOn) {
+            resume()
+        } else {
+            // A screensaver started with the screen off: show what there is,
+            // and wait for the screen to come on before anything else
+            state.newAlbumWanted = true
+            bindFromState()
+        }
+    }
+
+    // Starts what only makes sense with the screen on: the timer and the
+    // pictures it needs, and the panels that poll
+    private fun resume() {
+        // Sound stopping isn't reported, so the panel is re-checked now and then
+        nowPlayingJob?.cancel()
+        nowPlayingJob = scope.launch {
+            while (true) {
+                updateNowPlaying()
+                delay(NOW_PLAYING_POLL_MILLIS)
+            }
+        }
+        startWeather()
+        if (debug.visibility == View.VISIBLE) startDebugUpdates()
+
+        if (!state.isConfigured) {
             bindFromState()
             return
         }
         if (state.current == null) showStatus(context.getString(R.string.slideshow_loading))
-        syncPictures()
+        if (!startNewAlbum()) syncPictures()
         restartTimer()
-        if (debug.visibility == View.VISIBLE) startDebugUpdates()
+    }
+
+    // Stops what resume() started. Picks and loads already under way are left
+    // to finish, being cheaper to keep than to fetch again.
+    private fun pause() {
+        nowPlayingJob?.cancel()
+        weatherJob?.cancel()
+        timerJob?.cancel()
+        portalStateJob?.cancel()
+    }
+
+    // The screensaver can stay up with the screen off, and so, for a moment,
+    // can the home screen before it is stopped. The night watch carries on
+    // either way: it is what decides the screen is dark as it wakes.
+    private fun onScreen(on: Boolean) {
+        if (on == screenOn || !started) return
+        screenOn = on
+        Log.i(TAG, if (on) "Screen on: carrying on" else "Screen off: pausing")
+        if (on) {
+            resume()
+        } else {
+            state.newAlbumWanted = true
+            pause()
+        }
+    }
+
+    // Asked for once the screen has been off: a new album, as soon as there
+    // are pictures to see (not under the night cover). Returns true if it
+    // started one, having then already asked for its first picture.
+    private fun startNewAlbum(): Boolean {
+        if (!state.newAlbumWanted || !started || !screenOn || dark || !state.isConfigured) return false
+        Log.i(TAG, "The screen was off: starting a new album")
+        state.startNewAlbum()
+        syncPictures()
+        return true
+    }
+
+    // Moves to the new album's first picture once it has loaded, rather than
+    // leaving the old album up for another slideSeconds
+    private fun showNewAlbum() {
+        if (!state.newAlbumPending || !next.ready || dark || !screenOn) return
+        if (dragging || pageAnimator != null) return
+        animateOffset(-root.width.toFloat()) { pageForward() }
+        restartTimer()
     }
 
     // Called when it isn't visible any more. The pictures are kept, so coming
     // back shows the same one.
     fun stop() {
+        // The home screen is stopped as the screen goes off, maybe before the
+        // broadcast says so
+        if (!screenOn || context.getSystemService(PowerManager::class.java)?.isInteractive == false) {
+            state.newAlbumWanted = true
+        }
+        if (started) context.unregisterReceiver(screenReceiver)
         started = false
         reporter.onSlideshowShown(reporterSource, shown = false, dark = false)
         reporter.clearCommandListener(onCommand)
@@ -494,6 +584,7 @@ class SlideshowController(
                         reporter.setError(ERROR_IMMICH, null)
                         bindFromState()
                     }
+                    SlideshowState.PickResult.Stale -> {}
                     SlideshowState.PickResult.Nothing -> return@launch
                     is SlideshowState.PickResult.Failed -> {
                         // onTimer() retries
@@ -541,6 +632,7 @@ class SlideshowController(
                     slot.view.setImageDrawable(result.image.asDrawable(context.resources))
                     slot.loaded = true
                     if (slot === cur) status.visibility = View.GONE
+                    if (slot === next) showNewAlbum()
                     // The server answers, so whatever went wrong before is over
                     reporter.setError(ERROR_IMMICH, null)
                 }
@@ -1006,6 +1098,9 @@ class SlideshowController(
         state.lastCoverChange = SlideshowState.CoverChange(on, reason, reporterSource, System.currentTimeMillis())
         nightCover.visibility = if (on) View.VISIBLE else View.GONE
         syncNightStatus()
+        // A wake at night is only seen once the cover goes, so the new album
+        // waits for that
+        if (!on && startNewAlbum()) restartTimer()
         // Nobody can see a slideshow under the cover, so it isn't active
         if (started) reporter.onSlideshowShown(reporterSource, shown = true, dark = on)
         window.attributes = window.attributes.apply {

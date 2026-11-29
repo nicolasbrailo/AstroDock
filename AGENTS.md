@@ -921,7 +921,9 @@ documents the API). Keep the two behaving the same.
   (oldest first), using selection sampling (Knuth's Algorithm S). The sample
   size is `percent`% of the album (rounded, at least 1; 0 means 100%), then
   capped at `maxPictures` (0 means no cap).
-- When the sample runs out, it moves on to the next album.
+- When the sample runs out, it moves on to the next album. `skipAlbum()`
+  moves on before that (not in libimmich-random), for the screen coming back
+  on.
 
 **Slideshow** (`SlideshowActivity`).
 - It shows the `PREVIEW` size (~1440px) and loads it with Coil, sending the
@@ -941,6 +943,19 @@ documents the API). Keep the two behaving the same.
 - `PictureHistory` keeps the last 20 pictures (`SlideshowState.HISTORY_SIZE`).
   Going back stops at the oldest kept one. Going forward first walks the kept
   pictures again.
+- While the screen is off, the slideshow stands still: the timer, the weather
+  and the media panel's poll stop on `SCREEN_OFF` and start again on
+  `SCREEN_ON` (`SlideshowController.onScreen`). The screensaver can run with
+  the screen off (the system starts it so after a lock), and used to keep
+  fetching pictures then. The night watch carries on, being what decides the
+  screen is dark as it wakes. Once the screen comes back on, the slideshow
+  starts a new album (`SlideshowState.startNewAlbum`: the picker skips the
+  rest of the old one, and the history after the picture on screen is
+  dropped) and slides to its first picture as soon as that has loaded. At
+  night that waits for the cover to go. It counts as the screen having been
+  off when either slideshow saw it off or was stopped with it off, since the
+  home screen is stopped as the screen goes off, perhaps before the
+  broadcast.
 - The home screen and the screensaver share all of that, so switching between
   them keeps the picture, the history and the expanded details. Only one of them
   is on screen at a time, so only one runs the timer.

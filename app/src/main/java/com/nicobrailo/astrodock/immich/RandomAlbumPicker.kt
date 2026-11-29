@@ -42,6 +42,7 @@ class RandomAlbumPicker(
     }
 
     private val stale = AtomicBoolean(true) // The album list needs to be (re-)fetched
+    private val skip = AtomicBoolean(false) // The next pick starts a new album
     private val lock = Mutex()
 
     // Protected by lock
@@ -65,7 +66,7 @@ class RandomAlbumPicker(
     // Throws ImmichException if no picture could be picked (e.g. the server is
     // unreachable, or no album has any pictures). Calls are serialised.
     suspend fun next(): AlbumPicture = lock.withLock {
-        if (samplePos == sample.size) {
+        if (skip.getAndSet(false) || samplePos == sample.size) {
             nextAlbum()
         }
         sample[samplePos++]
@@ -77,6 +78,14 @@ class RandomAlbumPicker(
     // is retried at the next album. Never blocks; callable from any thread.
     fun refresh() {
         stale.set(true)
+    }
+
+    // Makes the next pick start the next album, leaving what is left of this
+    // one's sample. Not in libimmich-random: the slideshow asks for it when the
+    // screen comes back on, so a wake shows something new rather than the rest
+    // of the album it went to sleep in. Never blocks; callable from any thread.
+    fun skipAlbum() {
+        skip.set(true)
     }
 
     // Fetches the album list if it's stale (always the case on first use). If a

@@ -38,6 +38,18 @@ class SlideshowState private constructor() {
     private var upcoming: AlbumPicture? = null
     // Held while picking, so the home screen and the screensaver don't both ask
     private val picking = Mutex()
+    // Moved on by startNewAlbum, so a pick that was already under way, from
+    // the old album, is thrown away
+    private var pickGeneration = 0
+    // The screen went off, so the slideshow should start a new album once it
+    // is back on and showing pictures (startNewAlbum)
+    var newAlbumWanted = false
+    // startNewAlbum picked the new album's first picture to follow the one on
+    // screen, and the slideshow is to move to it as soon as it has loaded,
+    // rather than at the next tick. Here, since the home screen and the
+    // screensaver can hand over before it loads.
+    var newAlbumPending = false
+        private set
     // Shared so the picture's details stay open (or closed) across the switch
     var infoExpanded = false
 
@@ -200,6 +212,7 @@ class SlideshowState private constructor() {
 
         history.clear()
         upcoming = null
+        newAlbumPending = false
         metadataCache.clear()
         if (!newSettings.isConfigured) {
             client = null
@@ -224,9 +237,12 @@ class SlideshowState private constructor() {
             val needed = current == null || (history.atNewest && upcoming == null)
             if (!needed) return PickResult.Nothing
 
+            val generation = pickGeneration
             val picture = p.next()
             // The settings changed while we waited on the network
             if (p !== picker) return PickResult.Nothing
+            // From the album startNewAlbum left
+            if (generation != pickGeneration) return PickResult.Stale
             if (current == null) history.add(picture) else upcoming = picture
             return PickResult.Picked
         } catch (e: ImmichException) {
@@ -239,6 +255,7 @@ class SlideshowState private constructor() {
 
     // Moves to the next picture, which must already be known (see `next`)
     fun goForward(): Boolean {
+        newAlbumPending = false
         if (!history.atNewest) return history.forward() != null
         val picture = upcoming ?: return false
         history.add(picture)
@@ -246,7 +263,25 @@ class SlideshowState private constructor() {
         return true
     }
 
-    fun goBack(): Boolean = history.back() != null
+    fun goBack(): Boolean {
+        // Somebody is browsing; the new album can come at the next tick
+        newAlbumPending = false
+        return history.back() != null
+    }
+
+    // Leaves the album on screen for a new one: the next picture is the first
+    // of the next album, and the pictures after this one in the history are
+    // forgotten, so that is the one that follows it. The caller then picks it
+    // (pickAhead) and moves to it once loaded (newAlbumPending).
+    fun startNewAlbum() {
+        newAlbumWanted = false
+        val p = picker ?: return
+        p.skipAlbum()
+        history.dropForward()
+        upcoming = null
+        pickGeneration++
+        newAlbumPending = true
+    }
 
     // Forgets the picture picked for later, after it turned out not to load, so
     // the next pick chooses another one
@@ -271,6 +306,8 @@ class SlideshowState private constructor() {
         // Nothing needed picking, or someone else is picking
         data object Nothing : PickResult
         data object Picked : PickResult
+        // What was picked is no longer wanted, so pick again
+        data object Stale : PickResult
         data class Failed(val message: String) : PickResult
     }
 

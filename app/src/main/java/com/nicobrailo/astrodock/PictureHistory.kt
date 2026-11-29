@@ -51,6 +51,12 @@ class PictureHistory<T>(private val capacity: Int) {
         pos = items.size - 1
     }
 
+    // Forgets the pictures after the one on screen, so it becomes the newest
+    // and the next one shown is a new picture
+    fun dropForward() {
+        while (items.size - 1 > pos) items.removeLast()
+    }
+
     fun clear() {
         items.clear()
         pos = -1

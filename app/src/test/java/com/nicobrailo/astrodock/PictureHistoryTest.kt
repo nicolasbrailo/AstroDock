@@ -66,4 +66,18 @@ class PictureHistoryTest {
         h.back()
         h.add(3)
     }
+
+    @Test
+    fun dropForwardMakesTheCurrentPictureTheNewest() {
+        val h = PictureHistory<Int>(5)
+        (1..4).forEach(h::add)
+        h.back()
+        h.back()
+        h.dropForward()
+        assertTrue(h.atNewest)
+        assertEquals(2, h.current)
+        assertNull(h.peekForward())
+        h.add(5)
+        assertEquals(2, h.back())
+    }
 }
