@@ -89,8 +89,11 @@ abstract class ModelFilesTask : DefaultTask() {
 val modelFiles = tasks.register<ModelFilesTask>("wakewordModels") {
     // openWakeWord's (https://github.com/dscripka/openWakeWord), from its
     // v0.5.1 release. The first two turn sound into features and are Apache
-    // 2.0; the third is the phrase, "hey rhasspy", one of its pretrained ones,
-    // which are CC BY-NC-SA 4.0: fine for AstroDock, not for selling it.
+    // 2.0; the third is the phrase, "hey jarvis", one of its pretrained ones,
+    // which are CC BY-NC-SA 4.0: fine for AstroDock, not for selling it. It
+    // was "hey rhasspy" until 2026-11-29: a model a fifth the size of the
+    // others, which fired on a single syllable of TV or conversation; on the
+    // household audio that fooled it, hey jarvis scored at most 0.23.
     val release = "https://github.com/dscripka/openWakeWord/releases/download/v0.5.1"
     files.put(
         "melspectrogram.tflite",
@@ -102,7 +105,7 @@ val modelFiles = tasks.register<ModelFilesTask>("wakewordModels") {
     )
     files.put(
         "phrase.tflite",
-        "$release/hey_rhasspy_v0.1.tflite 01d2526b45068f565aa3849d6ec2b7abae099154fc1b496f9ef20de9ef241fe9",
+        "$release/hey_jarvis_v0.1.tflite 14bff778604985e1b5c19f0f7bbe477a69cf281d8db34b232b3b972411f710e2",
     )
     // Silero VAD (https://github.com/snakers4/silero-vad), MIT, from its
     // v6.2.3 release: whether a stretch of sound is speech (see SileroVad)

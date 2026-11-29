@@ -2,7 +2,7 @@
     <string name="wakeword_title">Wake Word</string>
     <string name="notification_channel">Listener</string>
 
-    <string name="pref_enabled_title">Listen for \"Hey Rhasspy\" in the background</string>
+    <string name="pref_enabled_title">Listen for \"Hey Jarvis\" in the background</string>
     <string name="pref_enabled_summary">Only while the camera sees somebody and AstroDock\'s pictures are on screen. Chimes when it hears it.</string>
     <string name="pref_live_title">While this screen is open it listens, whatever AstroDock says</string>
     <string name="pref_status_title">Status</string>
@@ -29,7 +29,7 @@
 
     <string name="status_starting">Starting</string>
     <string name="status_loading">Loading the models</string>
-    <string name="status_listening">Listening for \"Hey Rhasspy\"</string>
+    <string name="status_listening">Listening for \"Hey Jarvis\"</string>
     <string name="status_not_listening">Not listening: %1$s</string>
     <string name="status_never_heard">Not heard yet</string>
     <string name="status_last_heard">Last heard at %1$s (score %2$.2f)</string>

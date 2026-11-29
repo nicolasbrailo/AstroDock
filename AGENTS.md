@@ -637,7 +637,13 @@ All sources are in `app/src/main/java/com/nicobrailo/astrodock/`.
   Each has a deadline after which the overlay goes; a transcription with no
   result after it goes quietly after 10s, since there may be no result to
   wait for. Replies to any request but the one on screen are dropped, so a
-  slow one can't land on the next. `Voice` holds the one session for the
+  slow one can't land on the next. The deadlines are `elapsedRealtime()`,
+  so `Voice` posts them as delays, not with `Handler.postAtTime`, which
+  takes `uptimeMillis()`: that one stops while the CPU sleeps, which a
+  Portal Go does with the screen off, so the two clocks drift hours apart
+  and a transcription stayed on screen for good (2026-11-29). A delay
+  pauses while the CPU sleeps too, so reading `Voice.shown` expires a stage
+  whose deadline has passed. `Voice` holds the one session for the
   process, since the home screen and the screensaver hand over in the middle
   of it, and `VoiceReceiver` takes the listener's broadcasts: listening, the
   recording (which `StateReporter.sendUtterance` publishes and then deletes;
@@ -804,8 +810,14 @@ rather than an app of its own: the Portal silences the microphone of any app
 without an activity in front (see the platform notes), and it is AstroDock's
 home screen or screensaver that is in front whenever it should listen. It
 knows nothing of the rest of AstroDock but its broadcasts (`AstroDockState`,
-whose names must match `StateBroadcast`'s). The phrase is "hey rhasspy", a
-pretrained openWakeWord model, for want of a "hey portal" one. Its sources
+whose names must match `StateBroadcast`'s). The phrase is "hey jarvis", a
+pretrained openWakeWord model, for want of a "hey portal" one. It was "hey
+rhasspy" until 2026-11-29, which misfired on TV, children and conversation:
+taking out 40ms at a time showed its false alarms hanging on 160 to 200ms of
+ordinary voiced speech, where a real "hey rhasspy" depended on the whole
+phrase, and its model is 200 KB to the others' 0.85 to 1.3 MB. On 164s of
+household audio that held its misfires, it fired 3 times (desktop run of the
+same ONNX models), and hey jarvis, alexa and hey mycroft never, at most 0.23. Its sources
 are in `wakeword/src/main/java/com/nicobrailo/astrodock/wakeword/`:
 - `ListenerService.kt`: a foreground service that runs while the wake word is
   switched on or its screen is open, receives the broadcasts (a receiver in
@@ -903,7 +915,7 @@ are in `wakeword/src/main/java/com/nicobrailo/astrodock/wakeword/`:
 - `build.gradle.kts` downloads the three models from openWakeWord's v0.5.1
   release and Silero's from its v6.2.3 tag once into Gradle's cache, checks
   their sha256, and puts them in the assets. The phrase model
-  (`hey_rhasspy_v0.1.tflite`) is CC BY-NC-SA 4.0. ONNX Runtime is 36 MB of
+  (`hey_jarvis_v0.1.tflite`) is CC BY-NC-SA 4.0. ONNX Runtime is 36 MB of
   native code, so `app/build.gradle.kts` compresses the native libraries in
   the APK (`useLegacyPackaging`), which Android unpacks as it installs: 46
   MB in all, against 75 had they been left as they are.

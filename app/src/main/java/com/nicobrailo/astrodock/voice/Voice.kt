@@ -27,7 +27,15 @@ object Voice {
     private val main = Handler(Looper.getMainLooper())
     private val expire = Runnable { update { session.expire(it) } }
 
-    val shown: VoiceSession.Shown? get() = session.shown
+    // What is on screen now. A deadline may have passed without expire
+    // running, since a delay posted to a Handler doesn't count the time the
+    // CPU sleeps, so a slideshow appearing as the screen wakes would show a
+    // stage that is over
+    val shown: VoiceSession.Shown?
+        get() {
+            update { session.expire(it) }
+            return session.shown
+        }
 
     // The wake word was heard, and recording id started
     fun listening(context: Context, id: Long) {
@@ -71,9 +79,14 @@ object Voice {
         if (session.shown != before) notifyListeners()
     }
 
+    // As a delay, not postAtTime: the deadlines are elapsedRealtime(), which
+    // counts the time the CPU sleeps, and postAtTime takes uptimeMillis(),
+    // which doesn't. On a Portal Go, which sleeps with the screen off, the
+    // two are hours apart, and a transcription stayed on screen for good
+    // (2026-11-29); a Portal+ never sleeps, so they agree there.
     private fun reschedule() {
         main.removeCallbacks(expire)
-        session.deadline?.let { main.postAtTime(expire, it) }
+        session.deadline?.let { main.postDelayed(expire, maxOf(0L, it - SystemClock.elapsedRealtime())) }
     }
 
     private fun notifyListeners() {
