@@ -44,6 +44,10 @@ data class AstroDockState(
         const val EXTRA_DURATION_MILLIS = "duration_millis"
         // Why the recording ended: silence or too_long (Utterance.End)
         const val EXTRA_END = "end"
+        // The 2s before the wake word was heard, which made the detector
+        // fire, as a WAV file next to the recording, and its score (a Float)
+        const val EXTRA_TRIGGER_PATH = "trigger_path"
+        const val EXTRA_SCORE = "score"
         const val UTTERANCES_DIR = "utterances"
         // The settings changed, for AstroDock to say whether it listens in
         // its availability record (WakewordSettings.enabledOnDisk)

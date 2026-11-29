@@ -228,8 +228,13 @@ class ListenerService : Service() {
         private var detector = WakeWordDetector(models, speech = speech)
         private var trigger = WakeWordTrigger()
         private var utterance: Utterance? = null
-        // The id of the recording under way
+        // The id of the recording under way, and the score and sound that
+        // started it
         private var utteranceId = 0L
+        private var triggerScore = 0f
+        private var triggerAudio = ShortArray(0)
+        // What the detector heard last, to send what made it fire
+        private val recent = RecentAudio(TRIGGER_SAMPLES)
         private var reportedAt = SystemClock.elapsedRealtime()
         private var wasSkipping = false
 
@@ -239,6 +244,10 @@ class ListenerService : Service() {
                 if (current.accept(samples, count)) finish(current)
                 return
             }
+            // The whole read, though the phrase may end before its end: what
+            // follows it in the read is lost to the recording (see below), so
+            // this way the two are one stretch of sound
+            recent.add(samples, count)
             val processed = detector.chunksProcessed
             val scores = detector.accept(samples, count)
             for (score in scores) {
@@ -246,6 +255,9 @@ class ListenerService : Service() {
                 if (id != null) {
                     utterance = Utterance(detector.noiseFloor ?: DEFAULT_FLOOR_DB, speech)
                     utteranceId = id
+                    triggerScore = score
+                    triggerAudio = recent.snapshot()
+                    recent.clear()
                     // The rest of this read is lost, a tenth of a second at most
                     return
                 }
@@ -297,36 +309,52 @@ class ListenerService : Service() {
             Log.i(TAG, "Recorded %d ms, ended by %s".format(done.durationMillis, done.end))
             // Nothing said is nothing to send
             val id = utteranceId
-            val file = if (done.end == Utterance.End.NOTHING_SAID) null else saveToSend(id, wav)
-            main.post { recorded(done, id, file) }
+            val sent = if (done.end == Utterance.End.NOTHING_SAID) {
+                null
+            } else {
+                saveToSend(id, wav, Utterance.wav(Utterance.pcm(triggerAudio), WakeWordDetector.SAMPLE_RATE), triggerScore)
+            }
+            main.post { recorded(done, id, sent) }
         }
     }
 
-    // A copy of the recording for AstroDock to send and then delete, named
-    // by its id. Null if it can't be written. On the microphone's thread.
-    private fun saveToSend(id: Long, wav: ByteArray): File? {
-        val file = File(File(filesDir, AstroDockState.UTTERANCES_DIR), "$id.wav")
+    // What AstroDock sends on and then deletes: the recording, and the sound
+    // that made the detector fire, with its score
+    private class ToSend(val file: File, val trigger: File, val score: Float) {
+        fun delete() {
+            file.delete()
+            trigger.delete()
+        }
+    }
+
+    // Copies of the recording and its trigger for AstroDock, named by its id.
+    // Null if they can't be written. On the microphone's thread.
+    private fun saveToSend(id: Long, wav: ByteArray, triggerWav: ByteArray, score: Float): ToSend? {
+        val dir = File(filesDir, AstroDockState.UTTERANCES_DIR)
+        val sent = ToSend(File(dir, "$id.wav"), File(dir, "$id.trigger.wav"), score)
         return try {
-            file.parentFile?.mkdirs()
-            file.writeBytes(wav)
-            file
+            dir.mkdirs()
+            sent.file.writeBytes(wav)
+            sent.trigger.writeBytes(triggerWav)
+            sent
         } catch (e: IOException) {
             Log.w(TAG, "Can't save the recording to send", e)
+            sent.delete()
             null
         }
     }
 
-    // A recording ended, null if cut short by the microphone closing; file
-    // is the copy to send, if there is one
-    private fun recorded(done: Utterance?, id: Long? = recordingId, file: File? = null) {
+    // A recording ended, null if cut short by the microphone closing; sent
+    // is what to send, if there is anything
+    private fun recorded(done: Utterance?, id: Long? = recordingId, sent: ToSend? = null) {
         // Not the one AstroDock was told of: the microphone closed first
         if (id == null || id != recordingId) {
-            file?.delete()
+            sent?.delete()
             return
         }
         recordingId = null
-        if (done != null && file != null) {
-            sendUtterance(id, file, done)
+        if (done != null && sent != null) {
+            sendUtterance(id, sent, done)
         } else {
             sendListening(false, id)
         }
@@ -335,13 +363,15 @@ class ListenerService : Service() {
 
     // Hands the recording to AstroDock, which sends it on and shows that it
     // is waiting for the answer
-    private fun sendUtterance(id: Long, file: File, done: Utterance) {
+    private fun sendUtterance(id: Long, sent: ToSend, done: Utterance) {
         Log.i(TAG, "Handing over recording $id")
         sendBroadcast(
             Intent(AstroDockState.ACTION_UTTERANCE)
                 .setPackage(AstroDockState.ASTRODOCK_PACKAGE)
                 .putExtra(AstroDockState.EXTRA_ID, id)
-                .putExtra(AstroDockState.EXTRA_PATH, file.absolutePath)
+                .putExtra(AstroDockState.EXTRA_PATH, sent.file.absolutePath)
+                .putExtra(AstroDockState.EXTRA_TRIGGER_PATH, sent.trigger.absolutePath)
+                .putExtra(AstroDockState.EXTRA_SCORE, sent.score)
                 .putExtra(AstroDockState.EXTRA_DURATION_MILLIS, done.durationMillis)
                 .putExtra(AstroDockState.EXTRA_END, done.end!!.name.lowercase()),
             AstroDockState.PERMISSION,
@@ -398,6 +428,9 @@ class ListenerService : Service() {
         private const val RETRY_MILLIS = 10_000L
         private const val LEVEL_LOG_MILLIS = 3_000L
         private const val SKIP_LOG_MILLIS = 30_000L
+        // What is sent of the sound before the wake word was heard: 2s, as
+        // far back as its score looks (WakeWordDetector.BACKLOG_CHUNKS)
+        private const val TRIGGER_SAMPLES = 2 * WakeWordDetector.SAMPLE_RATE
         // For a recording that starts before the floor is known
         private const val DEFAULT_FLOOR_DB = -70.0
         // In filesDir, played back by the Wake Word screen

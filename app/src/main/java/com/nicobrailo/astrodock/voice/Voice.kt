@@ -37,9 +37,10 @@ object Voice {
 
     fun stopped() = update { session.stopped() }
 
-    // A recording to send on. The file is deleted whether or not it could be.
-    fun utterance(context: Context, id: Long, file: File, durationMillis: Long, end: String) {
-        val sent = StateReporter.get(context).sendUtterance(id, file, durationMillis, end)
+    // A recording to send on, with the sound that made the wake word fire.
+    // The files are deleted whether or not they could be.
+    fun utterance(context: Context, id: Long, file: File, trigger: File?, score: Float, durationMillis: Long, end: String) {
+        val sent = StateReporter.get(context).sendUtterance(id, file, trigger, score, durationMillis, end)
         update { if (sent) session.sent(id, it) else session.notSent(it) }
     }
 
@@ -98,6 +99,8 @@ class VoiceReceiver : BroadcastReceiver() {
                 val path = intent.getStringExtra(StateBroadcast.EXTRA_PATH) ?: return
                 Voice.utterance(
                     context, id, File(path),
+                    intent.getStringExtra(StateBroadcast.EXTRA_TRIGGER_PATH)?.let { File(it) },
+                    intent.getFloatExtra(StateBroadcast.EXTRA_SCORE, Float.NaN),
                     intent.getLongExtra(StateBroadcast.EXTRA_DURATION_MILLIS, 0),
                     intent.getStringExtra(StateBroadcast.EXTRA_END) ?: "",
                 )

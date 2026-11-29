@@ -60,6 +60,7 @@ import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.time.Instant
@@ -426,15 +427,27 @@ class StateReporter private constructor(private val context: Context) {
     // <prefix>cmd/voice/transcription (after <prefix>cmd/voice/processing, as
     // it hands it over), then the result on
     // <prefix>cmd/voice/result. Base64 in JSON, since zmw's services drop
-    // anything that isn't JSON; 8s at most, so under 350 KB.
+    // anything that isn't JSON; 8s at most, so under 350 KB. With it, as
+    // ww_trigger_audio_b64, the 2s before the wake word was heard, which made
+    // the detector fire, and its score as ww_score: the recording only starts
+    // after the phrase, and a false alarm can't be told from a real one, or
+    // the threshold tuned, without what it heard. Another 85 KB.
     //
-    // The file is deleted once read, sent or not. False if there is no
+    // The files are deleted once read, sent or not. False if there is no
     // connection to send it on; a send that fails later only shows in the log,
     // and the overlay gives up waiting on its own.
-    fun sendUtterance(id: Long, file: File, durationMillis: Long, end: String): Boolean {
+    fun sendUtterance(id: Long, file: File, trigger: File?, score: Float, durationMillis: Long, end: String): Boolean {
         val sent = sendEvent(ON_WAKEWORD_RECORDING) {
             try {
                 val wav = file.readBytes()
+                val triggerWav = try {
+                    trigger?.readBytes()
+                } catch (e: IOException) {
+                    // The recording is what matters; without its trigger it
+                    // still goes
+                    Log.w(TAG, "Can't read the trigger of recording $id", e)
+                    null
+                }
                 JSONObject()
                     .put("id", id)
                     .put("ts", System.currentTimeMillis() / 1000)
@@ -443,13 +456,17 @@ class StateReporter private constructor(private val context: Context) {
                     .put("duration_ms", durationMillis)
                     .put("end", end)
                     .put("audio_b64", Base64.encodeToString(wav, Base64.NO_WRAP))
+                    .put("ww_trigger_audio_b64", triggerWav?.let { Base64.encodeToString(it, Base64.NO_WRAP) } ?: JSONObject.NULL)
+                    .put("ww_score", if (score.isNaN()) JSONObject.NULL else score.toDouble())
             } finally {
                 file.delete()
+                trigger?.delete()
             }
         }
         if (!sent) {
             Log.i(TAG, "Can't send recording $id: not connected")
             file.delete()
+            trigger?.delete()
         }
         return sent
     }

@@ -38,6 +38,10 @@ object StateBroadcast {
     const val EXTRA_PATH = "path"
     const val EXTRA_DURATION_MILLIS = "duration_millis"
     const val EXTRA_END = "end"
+    // The sound that made the wake word detector fire, a WAV file deleted
+    // with the recording, and its score (a Float)
+    const val EXTRA_TRIGGER_PATH = "trigger_path"
+    const val EXTRA_SCORE = "score"
     // The wake word's settings changed, so the availability record may need
     // to say something else
     const val ACTION_WAKEWORD_SETTINGS = "com.nicobrailo.astrodock.action.WAKEWORD_SETTINGS"

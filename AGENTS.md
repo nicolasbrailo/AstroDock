@@ -301,9 +301,15 @@ All sources are in `app/src/main/java/com/nicobrailo/astrodock/`.
   it carries on counting after a restart, `WakewordSettings.nextRecordingId`): `<prefix>on_wakeword/triggered` (`{"id","ts"}`, which nothing uses
   yet) as it is heard, and `<prefix>on_wakeword/recording`
   (`sendUtterance`: `{"id", "ts", "format": "wav", "sample_rate",
-  "duration_ms", "end", "audio_b64"}`, base64 because zmw's services drop
-  anything that isn't JSON, 8s at most so under 350 KB) with what was said
-  after it, unless nothing was. The prefix in the topic is who asks, as
+  "duration_ms", "end", "audio_b64", "ww_trigger_audio_b64", "ww_score"}`,
+  base64 because zmw's services drop anything that isn't JSON, 8s at most so
+  under 350 KB, plus 85 KB for the trigger) with what was said after it,
+  unless nothing was. `ww_trigger_audio_b64` is the 2s before the phrase was
+  heard, as a WAV of the same format, and `ww_score` the score it was heard
+  at: the recording only starts after the phrase, so without them a false
+  alarm can't be told from a real one (measured 2026-11-28/29: most
+  recordings were false alarms in conversation, children and TV, and what set
+  them off was lost). Either is null if it couldn't be had. The prefix in the topic is who asks, as
   zmw_homeboard takes the first topic level as the device's id. The replies
   come back as `cmd/voice/processing` (`{"id"}`, zmw_homeboard has it and
   is having it transcribed), `cmd/voice/transcription` (`{"id","text"}`) and
@@ -812,7 +818,11 @@ are in `wakeword/src/main/java/com/nicobrailo/astrodock/wakeword/`:
   (`Utterance`). The recording is saved as `last_recording.wav` for the
   Wake Word screen to play, and, unless nothing was said, as
   `utterances/<id>.wav`, both in `filesDir`, the second handed to the main
-  process with `ACTION_UTTERANCE` (see `voice/` above) to send on and delete.
+  process with `ACTION_UTTERANCE` (see `voice/` above) to send on and delete,
+  along with `utterances/<id>.trigger.wav`, the 2s before the phrase was
+  heard (`RecentAudio`, unit tested: every read fed to the detector, up to
+  the end of the one it fired in, so the two files are one stretch of sound),
+  and the score.
   Scores of 0.1 and over are logged, which is what tuning the threshold goes
   by, and the level every 3s. A microphone that fails to open (another app
   has it) is tried again after 10s. `START_STICKY`, and `StartReceiver`

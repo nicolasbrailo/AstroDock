@@ -112,6 +112,13 @@ class Utterance(private val floorDb: Double, private val speech: SpeechStream? =
         // The chime, 0.7s
         const val IGNORED_CHUNKS = 9
 
+        // Samples as 16 bit PCM, little endian, as pcm() gives them
+        fun pcm(samples: ShortArray): ByteArray {
+            val bytes = ByteBuffer.allocate(samples.size * 2).order(ByteOrder.LITTLE_ENDIAN)
+            for (sample in samples) bytes.putShort(sample)
+            return bytes.array()
+        }
+
         // A WAV file of 16 bit mono PCM
         fun wav(pcm: ByteArray, sampleRate: Int): ByteArray {
             val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)

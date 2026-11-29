@@ -141,6 +141,14 @@ class UtteranceTest {
     }
 
     @Test
+    fun writesSamplesAsTheRecordingIs() {
+        val samples = ShortArray(CHUNK) { (it * 7 - 3000).toShort() }
+        val utterance = Utterance(floor)
+        utterance.accept(samples, samples.size)
+        assertArrayEquals(utterance.pcm(), Utterance.pcm(samples))
+    }
+
+    @Test
     fun writesAWavHeader() {
         val wav = Utterance.wav(ByteArray(8), 16000)
         assertEquals(52, wav.size)
