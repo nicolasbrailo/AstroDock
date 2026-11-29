@@ -423,7 +423,8 @@ class StateReporter private constructor(private val context: Context) {
 
     // What was said after the wake word, which zmw_homeboard takes to
     // zmw_speech_to_text, sending the transcription back with the id on
-    // <prefix>cmd/voice/transcription, then the result on
+    // <prefix>cmd/voice/transcription (after <prefix>cmd/voice/processing, as
+    // it hands it over), then the result on
     // <prefix>cmd/voice/result. Base64 in JSON, since zmw's services drop
     // anything that isn't JSON; 8s at most, so under 350 KB.
     //
@@ -903,6 +904,8 @@ class StateReporter private constructor(private val context: Context) {
         CommandKind.CALL_RINGING -> callSignal(CallVerb.RINGING, payload)
         // {"rtsp_urls":{"main":"rtsp://...","sub":"rtsp://..."}}. A ring without
         // streams is still a ring.
+        // {"id":12}
+        CommandKind.VOICE_PROCESSING -> JSONObject(payload).optLong("id", 0).takeIf { it > 0 }?.let { Command.VoiceProcessing(it) }
         // {"id":12,"text":"turn on the kitchen lights"}
         CommandKind.VOICE_TRANSCRIPTION -> voiceReply(payload, "text") { id, text -> Command.VoiceTranscription(id, text) }
         // {"id":12,"msg":"Kitchen lights on"}
@@ -989,6 +992,7 @@ class StateReporter private constructor(private val context: Context) {
             is Command.CallSignal -> CallRouter.get(context).onSignal(command)
             // Kept by Voice, which every slideshow shows, so they aren't lost
             // in a handover
+            is Command.VoiceProcessing -> Voice.processing(command.id)
             is Command.VoiceTranscription -> Voice.transcription(command.id, command.text)
             is Command.VoiceResult -> Voice.result(command.id, command.message)
             // So does the doorbell. Without a viewer or a stream, saying so is

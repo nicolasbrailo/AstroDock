@@ -161,6 +161,54 @@ class WakeWordDetectorTest {
     }
 
     @Test
+    fun runsNoModelOnANoiseTheDetectorSaysIsntSpeech() {
+        val models = HistoryModels()
+        // Loud throughout, as typing is, but never speech
+        val speech = SpeechStream(SpeechStreamTest.FakeModel { 0f })
+        val detector = WakeWordDetector(models, speech = speech)
+        detector.accept(room(0, 100), 100 * CHUNK)
+        assertEquals(0, models.calls)
+        assertEquals(0L, detector.chunksProcessed)
+    }
+
+    // A speech detector that takes anything loud for speech, and counts the
+    // frames it is given
+    private class LoudIsSpeech : SpeechStream.Model {
+        var frames = 0
+        var resets = 0
+
+        override fun probability(input: FloatArray): Float {
+            frames++
+            return if (input.any { kotlin.math.abs(it) > 0.05f }) 1f else 0f
+        }
+
+        override fun reset() {
+            resets++
+        }
+    }
+
+    @Test
+    fun scoresSpeechFromTheDetectorAsIfNothingWasSkipped() {
+        val samples = room(100, 5)
+        val always = WakeWordDetector(HistoryModels(), skipQuiet = false).accept(samples, samples.size)
+        val skipping = WakeWordDetector(HistoryModels(), speech = SpeechStream(LoudIsSpeech()))
+        assertEquals(always.takeLast(5), skipping.accept(samples, samples.size))
+    }
+
+    @Test
+    fun runsTheSpeechDetectorOnlyOnSound() {
+        val vad = LoudIsSpeech()
+        val detector = WakeWordDetector(HistoryModels(), speech = SpeechStream(vad))
+        detector.accept(room(100, 0), 100 * CHUNK)
+        assertEquals(0, vad.frames)
+        // It starts afresh with the sound, after the one reset as it was made
+        val loud = room(0, 5)
+        detector.accept(loud, loud.size)
+        assertEquals(2, vad.resets)
+        assertTrue(vad.frames > 0)
+    }
+
+    @Test
     fun hearsWhatStandsOutFromTheRoom() {
         val quiet = Quiet()
         // A steady hum becomes the floor

@@ -305,7 +305,8 @@ All sources are in `app/src/main/java/com/nicobrailo/astrodock/`.
   anything that isn't JSON, 8s at most so under 350 KB) with what was said
   after it, unless nothing was. The prefix in the topic is who asks, as
   zmw_homeboard takes the first topic level as the device's id. The replies
-  come back as `cmd/voice/transcription` (`{"id","text"}`) and
+  come back as `cmd/voice/processing` (`{"id"}`, zmw_homeboard has it and
+  is having it transcribed), `cmd/voice/transcription` (`{"id","text"}`) and
   `cmd/voice/result` (`{"id","msg"}`), which go to `Voice` (see `voice/`
   below). The
   `availability` record says `"voice": true` while the wake word is on.
@@ -622,7 +623,8 @@ All sources are in `app/src/main/java/com/nicobrailo/astrodock/`.
 - `voice/`: a request from the wake word to its answer, as the slideshow
   shows it over the pictures. `VoiceSession` (pure, unit tested) is its
   stages: listening ("I'm listening…", after a white flash), waiting ("…")
-  once the recording is sent, heard (what zmw_speech_to_text understood, in
+  once the recording is sent, transcribing ("Transcribing…", once
+  zmw_homeboard says it has it, which starts the 15s wait again), heard (what zmw_speech_to_text understood, in
   quotes), answered (the result) and failed ("Can't reach the assistant"
   with no broker connection, "No answer from the assistant" after 15s
   without a reply, "Sorry, I didn't catch that" for an empty transcription).
@@ -790,8 +792,8 @@ All sources are in `app/src/main/java/com/nicobrailo/astrodock/`.
 
 The wake word listener lives in `wakeword/`, a library module that `app/`
 includes, and runs in a process of its own, `:wakeword` (its screen, service
-and receiver all do), so TensorFlow Lite's native code can't take the home
-screen down, as the calls are in `:call`. It has to be part of AstroDock
+and receiver all do), so TensorFlow Lite's and ONNX Runtime's native code
+can't take the home screen down, as the calls are in `:call`. It has to be part of AstroDock
 rather than an app of its own: the Portal silences the microphone of any app
 without an activity in front (see the platform notes), and it is AstroDock's
 home screen or screensaver that is in front whenever it should listen. It
@@ -821,18 +823,42 @@ are in `wakeword/src/main/java/com/nicobrailo/astrodock/wakeword/`:
   it), an embedding of the last 76 frames, and the phrase model's score on
   the last 16 embeddings; 0.5 (the threshold setting) counts as heard, once
   per phrase (`WakeWordTrigger`). The embedding is most of the cost (about
-  17ms of every 80 on a Portal+, some 21% of a core in all), so while the
-  room is quiet (`Quiet`: 10 dB over a noise floor that follows the level
-  down at once and up slowly) no model runs; the chunks are kept, and the
-  first loud one has the last 26 processed before it, so the scores are the
-  same as if nothing had been skipped. Typing is loud enough to count, so in
-  an office this saves little. `WakeWordModels.kt` runs the three models
-  with TensorFlow Lite (one thread each, direct buffers, since its array
-  marshalling cost more than the models).
+  17ms of every 80 on a Portal+, some 21% of a core in all), so while
+  nobody speaks no model runs; the chunks are kept, and the first with
+  speech has the last 26 processed before it, so the scores are the same as
+  if nothing had been skipped. Speech is what Silero says (`SpeechStream`),
+  run only on chunks loud for the room (`Quiet`: 10 dB over a noise floor
+  that follows the level down at once and up slowly) and on every chunk
+  while the models run, and started afresh when sound comes back after
+  quiet; without Silero, loud is speech, which typing is too. Measured
+  2026-11-29: about 8% of a core in a quiet room, about 35% while people
+  talk. `WakeWordModels.kt` runs the three models with TensorFlow Lite (one
+  thread each, direct buffers, since its array marshalling cost more than
+  the models).
+- `SpeechStream.kt` (unit tested with fake models) + `SileroVad.kt`: whether
+  a chunk is speech, from Silero VAD (v6.2.3, MIT) run with ONNX Runtime,
+  which it only comes as: 32ms frames with the 4ms before them, its
+  recurrent state carried from one to the next, a chunk speech if any of its
+  frames is, at Silero's thresholds (0.5 to start, down to 0.35 to carry
+  on). It tells a voice from typing or clatter, which the level can't
+  (measured on a Portal+ recording: a command at 0.99, a -27 dBFS noise as
+  loud as it after it at most 0.32), but not one voice from another. A frame
+  takes about 5ms on a Portal+; full graph optimization, tensors made once
+  over direct buffers and XNNPACK made no difference. If it can't be loaded,
+  the listener goes by the level alone.
 - `Utterance.kt` (unit tested): what is said after the wake word, endpointed
-  by the level against the detector's noise floor: it ends 0.8s after speech
-  stops, after 3s if nothing is said, and at 8s regardless; the first 0.7s,
-  the chime, is neither speech nor silence. 16 kHz mono 16 bit WAV.
+  by level: a chunk is speech 10 dB over the detector's noise floor and, once
+  somebody has spoken, no more than 20 dB under the loudest chunk so far,
+  since the room around a near speaker (typing, a TV, children) is well over
+  the floor but well under the voice; the floor alone ran every recording to
+  8s (measured 2026-11-29: a command at -22 to -35 dBFS, then -45 to -70 with
+  spikes; now it ends at 2.1s), and that Silero says is speech, which keeps
+  out noise as loud as the voice (the level keeps out the voices around the
+  speaker). The stream is the detector's, fed on from it. It ends once 8 of
+  the last 10 chunks (0.8s)
+  weren't speech, so a spike in a pause doesn't start it again, after 3s if
+  nothing is said, and at 8s regardless; the first 0.7s, the chime, is
+  neither speech nor silence. 16 kHz mono 16 bit WAV.
 - `MicReader.kt`: reads the microphone on a thread and measures the level
   (`dbfs`, unit tested), which is what tells a microphone giving silence from
   a phrase not recognised. Its source is a setting (voice recognition by
@@ -865,8 +891,12 @@ are in `wakeword/src/main/java/com/nicobrailo/astrodock/wakeword/`:
   they are named `wakeword_*` or `ic_wakeword*`: an `xml/preferences.xml` of
   its own was replaced by the Slideshow tab's.
 - `build.gradle.kts` downloads the three models from openWakeWord's v0.5.1
-  release once into Gradle's cache, checks their sha256, and puts them in the
-  assets. The phrase model (`hey_rhasspy_v0.1.tflite`) is CC BY-NC-SA 4.0.
+  release and Silero's from its v6.2.3 tag once into Gradle's cache, checks
+  their sha256, and puts them in the assets. The phrase model
+  (`hey_rhasspy_v0.1.tflite`) is CC BY-NC-SA 4.0. ONNX Runtime is 36 MB of
+  native code, so `app/build.gradle.kts` compresses the native libraries in
+  the APK (`useLegacyPackaging`), which Android unpacks as it installs: 46
+  MB in all, against 75 had they been left as they are.
 - The microphone is AstroDock's `RECORD_AUDIO`, which the calls use too, so
   `tools/push-config.sh --calls-enabled false` leaves it granted while the
   wake word is on.

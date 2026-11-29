@@ -43,6 +43,10 @@ object Voice {
         update { if (sent) session.sent(id, it) else session.notSent(it) }
     }
 
+    fun processing(id: Long) = update {
+        if (!session.processing(id, it)) Log.i(TAG, "Dropping processing of $id: not the request on screen")
+    }
+
     fun transcription(id: Long, text: String) = update {
         if (!session.transcription(id, text, it)) Log.i(TAG, "Dropping the transcription of $id: not the request on screen")
     }

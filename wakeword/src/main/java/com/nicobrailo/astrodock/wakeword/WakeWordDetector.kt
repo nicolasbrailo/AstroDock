@@ -12,15 +12,23 @@ package com.nicobrailo.astrodock.wakeword
 // which is unit tested with fake ones.
 //
 // The embedding is most of the cost (about 17ms of every 80 on a Portal+), so
-// while the room is quiet nothing is run at all (skipQuiet): no phrase can be
-// in a window of silence. The last BACKLOG_CHUNKS are kept, and the first
-// loud one (Quiet) has them processed before it, which is as far back as a
-// score looks, so the scores from then on are the same as if nothing had been
-// skipped. Processing carries on until the last loud chunk has left that
-// window, so a phrase's score dies away rather than stopping.
+// while nobody speaks nothing is run at all (skipQuiet): no phrase can be in
+// a window without speech. Speech is what the voice activity detector says
+// (speech), or, without one, a chunk loud for the room (Quiet), which typing
+// is too. The detector costs about 15ms of every 80 itself (see SileroVad), so
+// it only runs on loud chunks, and on every chunk while the models do; in a
+// quiet room nothing runs. The last BACKLOG_CHUNKS are kept, and the first chunk with speech
+// has them processed before it, which is as far back as a score looks, so the
+// scores from then on are the same as if nothing had been skipped. Processing
+// carries on until the last such chunk has left that window, so a phrase's
+// score dies away rather than stopping.
 //
 // Used on one thread, the microphone's.
-class WakeWordDetector(private val models: Models, private val skipQuiet: Boolean = true) {
+class WakeWordDetector(
+    private val models: Models,
+    private val skipQuiet: Boolean = true,
+    private val speech: SpeechStream? = null,
+) {
     interface Models {
         // A frame of SPECTROGRAM_BANDS for each 10ms of the samples, which are
         // 16 bit values as floats, unscaled
@@ -37,6 +45,9 @@ class WakeWordDetector(private val models: Models, private val skipQuiet: Boolea
     // How many more chunks to process after the last loud one
     private var activeFor = 0
     private val quiet = Quiet()
+    // Whether the speech detector skipped the chunk before, so the next one
+    // it hears doesn't follow on from it
+    private var speechSkipped = false
     // The samples before the next chunk to process, which its spectrogram
     // overlaps with
     private val previous = ShortArray(SPECTROGRAM_OVERLAP)
@@ -51,6 +62,11 @@ class WakeWordDetector(private val models: Models, private val skipQuiet: Boolea
     var chunksIn = 0L
         private set
     var chunksProcessed = 0L
+        private set
+    // And how many the speech detector ran on, and took for speech
+    var chunksHeard = 0L
+        private set
+    var chunksSpeech = 0L
         private set
 
     // The room's background level in dBFS, null before the first chunk
@@ -77,11 +93,28 @@ class WakeWordDetector(private val models: Models, private val skipQuiet: Boolea
 
     private fun onChunk(samples: ShortArray): Float? {
         chunksIn++
-        // Every chunk, so the floor is known whether or not quiet is skipped
+        // Every chunk, so the floor is known whether or not quiet is skipped,
+        // and the detector's state follows the sound
         val loud = quiet.isLoud(samples)
-        if (!skipQuiet) return process(samples, score = true)
+        if (!skipQuiet) {
+            speech?.chunk(samples)
+            return process(samples, score = true)
+        }
+        val heard = when {
+            speech == null -> loud
+            loud || activeFor > 0 -> {
+                if (speechSkipped) speech.reset()
+                speechSkipped = false
+                chunksHeard++
+                speech.chunk(samples).also { if (it) chunksSpeech++ }
+            }
+            else -> {
+                speechSkipped = true
+                false
+            }
+        }
 
-        if (loud) activeFor = BACKLOG_CHUNKS
+        if (heard) activeFor = BACKLOG_CHUNKS
         if (activeFor == 0) {
             backlog.addLast(samples)
             // What falls off the back is never processed, but the next chunk

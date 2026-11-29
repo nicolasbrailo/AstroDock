@@ -4,6 +4,8 @@ package com.nicobrailo.astrodock.voice
 // time goes through it:
 // - LISTENING: the wake word was heard and what follows is being recorded;
 // - WAITING: the recording went to zmw_homeboard, and nothing came back yet;
+// - TRANSCRIBING: zmw_homeboard has it, and handed it to zmw_speech_to_text,
+//   which tells "it got there" from "nothing reached zmw_homeboard";
 // - HEARD: what zmw_speech_to_text understood, while the result is awaited;
 // - ANSWERED: the result;
 // - FAILED: why there will be no answer.
@@ -13,7 +15,7 @@ package com.nicobrailo.astrodock.voice
 //
 // Pure, so it is unit tested; times are SystemClock.elapsedRealtime().
 class VoiceSession {
-    enum class Phase { LISTENING, WAITING, HEARD, ANSWERED, FAILED }
+    enum class Phase { LISTENING, WAITING, TRANSCRIBING, HEARD, ANSWERED, FAILED }
     enum class Failure { NOT_SENT, NO_ANSWER, NOTHING_UNDERSTOOD }
 
     // text is what was understood for HEARD and the result for ANSWERED;
@@ -44,10 +46,19 @@ class VoiceSession {
 
     fun notSent(now: Long) = show(Shown(Phase.FAILED, failure = Failure.NOT_SENT), null, now + FAILED_MILLIS)
 
+    // zmw_homeboard got the recording. Returns whether it was taken: for the
+    // request on screen, before anything else came back. The wait for the
+    // transcription starts again, since it only starts now.
+    fun processing(id: Long, now: Long): Boolean {
+        if (id != this.id || shown?.phase != Phase.WAITING) return false
+        show(Shown(Phase.TRANSCRIBING), id, now + ANSWER_MILLIS)
+        return true
+    }
+
     // Returns whether it was taken: for the request on screen, and before its
     // result. An empty transcription means nothing was understood.
     fun transcription(id: Long, text: String, now: Long): Boolean {
-        if (id != this.id || shown?.phase != Phase.WAITING) return false
+        if (id != this.id || !awaitingTranscription()) return false
         val heard = text.trim()
         if (heard.isEmpty()) {
             show(Shown(Phase.FAILED, failure = Failure.NOTHING_UNDERSTOOD), id, now + FAILED_MILLIS)
@@ -61,8 +72,7 @@ class VoiceSession {
 
     // A result may come without the transcription before it
     fun result(id: Long, message: String, now: Long): Boolean {
-        val phase = shown?.phase
-        if (id != this.id || (phase != Phase.WAITING && phase != Phase.HEARD)) return false
+        if (id != this.id || !(awaitingTranscription() || shown?.phase == Phase.HEARD)) return false
         val text = message.trim()
         if (text.isEmpty()) hide() else show(Shown(Phase.ANSWERED, text), id, now + ANSWERED_MILLIS)
         return true
@@ -72,13 +82,16 @@ class VoiceSession {
     fun expire(now: Long): Boolean {
         val due = deadline ?: return false
         if (now < due) return false
-        if (shown?.phase == Phase.WAITING) {
+        if (awaitingTranscription()) {
             show(Shown(Phase.FAILED, failure = Failure.NO_ANSWER), id, now + FAILED_MILLIS)
         } else {
             hide()
         }
         return true
     }
+
+    private fun awaitingTranscription(): Boolean =
+        shown?.phase == Phase.WAITING || shown?.phase == Phase.TRANSCRIBING
 
     private fun show(shown: Shown, id: Long?, deadline: Long) {
         this.shown = shown

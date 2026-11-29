@@ -47,6 +47,7 @@ class CommandsTest {
 
     @Test
     fun recognisesTheVoiceReplies() {
+        assertEquals(CommandKind.VOICE_PROCESSING, Commands.kind("${prefix}cmd/voice/processing", prefix))
         assertEquals(CommandKind.VOICE_TRANSCRIPTION, Commands.kind("${prefix}cmd/voice/transcription", prefix))
         assertEquals(CommandKind.VOICE_RESULT, Commands.kind("${prefix}cmd/voice/result", prefix))
         // What we send isn't a command

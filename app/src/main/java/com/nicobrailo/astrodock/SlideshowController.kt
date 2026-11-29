@@ -696,7 +696,7 @@ class SlideshowController(
             listeningText.text = voiceText(shown)
             // What was said, or answered, can be a sentence
             listeningText.textSize = when (shown.phase) {
-                VoiceSession.Phase.LISTENING, VoiceSession.Phase.WAITING -> VOICE_TEXT_SP
+                VoiceSession.Phase.LISTENING, VoiceSession.Phase.WAITING, VoiceSession.Phase.TRANSCRIBING -> VOICE_TEXT_SP
                 else -> VOICE_SENTENCE_SP
             }
         }
@@ -727,6 +727,7 @@ class SlideshowController(
     private fun voiceText(shown: VoiceSession.Shown): String = when (shown.phase) {
         VoiceSession.Phase.LISTENING -> context.getString(R.string.listening)
         VoiceSession.Phase.WAITING -> context.getString(R.string.voice_waiting)
+        VoiceSession.Phase.TRANSCRIBING -> context.getString(R.string.voice_transcribing)
         VoiceSession.Phase.HEARD -> context.getString(R.string.voice_heard, shown.text)
         VoiceSession.Phase.ANSWERED -> shown.text.orEmpty()
         VoiceSession.Phase.FAILED -> context.getString(

@@ -44,6 +44,8 @@ sealed interface Command {
         // The URL carries the camera's password, which has no place in a log
         override fun toString() = "DoorbellRing(${if (rtspUrl == null) "no stream" else "with a stream"})"
     }
+    // zmw_homeboard got request id and is having it transcribed
+    data class VoiceProcessing(val id: Long) : Command
     // What zmw_speech_to_text understood of request id; empty for nothing
     data class VoiceTranscription(val id: Long, val text: String) : Command
     // What came of request id, to show
@@ -75,6 +77,7 @@ enum class CommandKind {
     CALL_HANGUP,
     CALL_RINGING,
     DOORBELL_RING,
+    VOICE_PROCESSING,
     VOICE_TRANSCRIPTION,
     VOICE_RESULT,
 }
@@ -100,6 +103,7 @@ object Commands {
             "cmd/call/hangup" -> CommandKind.CALL_HANGUP
             "cmd/call/ringing" -> CommandKind.CALL_RINGING
             "cmd/doorbell/ring" -> CommandKind.DOORBELL_RING
+            "cmd/voice/processing" -> CommandKind.VOICE_PROCESSING
             "cmd/voice/transcription" -> CommandKind.VOICE_TRANSCRIPTION
             "cmd/voice/result" -> CommandKind.VOICE_RESULT
             else -> null

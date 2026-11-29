@@ -104,6 +104,13 @@ val modelFiles = tasks.register<ModelFilesTask>("wakewordModels") {
         "phrase.tflite",
         "$release/hey_rhasspy_v0.1.tflite 01d2526b45068f565aa3849d6ec2b7abae099154fc1b496f9ef20de9ef241fe9",
     )
+    // Silero VAD (https://github.com/snakers4/silero-vad), MIT, from its
+    // v6.2.3 release: whether a stretch of sound is speech (see SileroVad)
+    files.put(
+        "silero_vad.onnx",
+        "https://github.com/snakers4/silero-vad/raw/v6.2.3/src/silero_vad/data/silero_vad.onnx " +
+            "1a153a22f4509e292a94e67d6f9b85e8deb25b4988682b7e174c65279d8788e3",
+    )
     cacheDir.set(File(gradle.gradleUserHomeDir, "caches/astrodock-wakeword"))
     outputDir.set(layout.buildDirectory.dir("generated/wakeword"))
 }
@@ -120,5 +127,7 @@ dependencies {
     implementation(libs.material)
     implementation(libs.androidx.preference.ktx)
     implementation(libs.tensorflow.lite)
+    // For Silero VAD, which only comes as ONNX
+    implementation(libs.onnxruntime.android)
     testImplementation(libs.junit)
 }

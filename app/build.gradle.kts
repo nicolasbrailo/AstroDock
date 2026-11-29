@@ -51,10 +51,20 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
-        // WebRTC is the only native code, and every Portal is arm64 (even the
-        // Android 9 one), so the other three ABIs would only add 30 MB
+        // Every Portal is arm64 (even the Android 9 one), so the other three
+        // ABIs would only add to the native code (WebRTC, TensorFlow Lite and
+        // ONNX Runtime)
         ndk {
             abiFilters += "arm64-v8a"
+        }
+    }
+
+    // Compressed in the APK and unpacked as it installs, rather than stored
+    // as they are to be mapped from it: ONNX Runtime alone is 36 MB, 14 MB
+    // compressed, and the APK is what every update downloads
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
         }
     }
 

@@ -5,25 +5,41 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 // What is said after the wake word: recorded from the moment it is heard
-// until the speaker stops, judged by the level against the room's noise
-// floor (the detector's Quiet), chunk by chunk:
-// - speech is a chunk SPEECH_DB over the floor;
-// - it ends after END_SILENCE_CHUNKS without speech, once there was some;
+// until the speaker stops, judged by the level of each chunk:
+// - speech is a chunk SPEECH_DB over the room's noise floor (the detector's
+//   Quiet), and, once somebody has spoken, no more than BELOW_PEAK_DB under
+//   the loudest chunk so far. The speaker is near and loud; what goes on
+//   around them (typing, a TV, children in the distance) is well under their
+//   voice, but often well over the floor too, which follows the quietest
+//   moments down. Measured on a Portal+, 2026-11-29: a command at -22 to -35
+//   dBFS, then a room at -45 to -70 with spikes, which the floor alone took
+//   for speech until the recording ran out at 8s; this ends it at 2.1s.
+// - and what the voice activity detector (speech) says is speech, when there
+//   is one: the level can't tell a voice from typing or clatter as loud as
+//   it, which it can (see SpeechStream), so with both, the level keeps out
+//   the voices around the speaker, and the detector the noise. The stream is
+//   the wake word detector's, which it was fed up to now, so it carries on
+//   from the sound before.
+// - it ends once END_QUIET_CHUNKS of the last END_WINDOW_CHUNKS were not
+//   speech, after there was some: a spike in a pause doesn't start the pause
+//   again, as it did when the quiet had to be unbroken;
 // - or after NO_SPEECH_CHUNKS if nobody says anything;
 // - or at MAX_CHUNKS whatever happens, since a noisy room may never be quiet.
 // The first IGNORED_CHUNKS are the chime, which is recorded but is neither
 // speech nor silence.
 //
 // Used on the microphone's thread.
-class Utterance(private val floorDb: Double) {
+class Utterance(private val floorDb: Double, private val speech: SpeechStream? = null) {
     enum class End { SILENCE, NOTHING_SAID, TOO_LONG }
 
     private val audio = ByteArrayOutputStream()
     private val chunk = ShortArray(WakeWordDetector.CHUNK)
     private var filled = 0
     private var chunks = 0
-    private var spoke = false
-    private var silentChunks = 0
+    // The loudest speech so far, null before any
+    private var peakDb: Double? = null
+    // Whether each of the last END_WINDOW_CHUNKS was speech, oldest first
+    private val recent = ArrayDeque<Boolean>()
 
     // Why it ended, null while it hasn't
     var end: End? = null
@@ -56,16 +72,22 @@ class Utterance(private val floorDb: Double) {
         audio.write(bytes.array())
         chunks++
 
+        // Every chunk, the chime's too, since the stream must be fed in order
+        val voice = speech?.chunk(chunk) ?: true
         if (chunks > IGNORED_CHUNKS) {
-            if (MicReader.dbfs(sumSquares, chunk.size) > floorDb + SPEECH_DB) {
-                spoke = true
-                silentChunks = 0
-            } else {
-                silentChunks++
+            val db = MicReader.dbfs(sumSquares, chunk.size)
+            val peak = peakDb
+            val threshold = if (peak == null) floorDb + SPEECH_DB else maxOf(floorDb + SPEECH_DB, peak - BELOW_PEAK_DB)
+            val spoken = voice && db > threshold
+            if (spoken) peakDb = if (peak == null) db else maxOf(peak, db)
+            if (peakDb != null) {
+                recent.addLast(spoken)
+                if (recent.size > END_WINDOW_CHUNKS) recent.removeFirst()
             }
         }
+        val spoke = peakDb != null
         end = when {
-            spoke && silentChunks >= END_SILENCE_CHUNKS -> End.SILENCE
+            spoke && recent.size == END_WINDOW_CHUNKS && recent.count { !it } >= END_QUIET_CHUNKS -> End.SILENCE
             !spoke && chunks >= NO_SPEECH_CHUNKS -> End.NOTHING_SAID
             chunks >= MAX_CHUNKS -> End.TOO_LONG
             else -> null
@@ -79,8 +101,10 @@ class Utterance(private val floorDb: Double) {
 
     companion object {
         const val SPEECH_DB = 10.0
-        // 0.8s, a pause that ends a sentence rather than one within it
-        const val END_SILENCE_CHUNKS = 10
+        const val BELOW_PEAK_DB = 20.0
+        // Most of 0.8s, a pause that ends a sentence rather than one within it
+        const val END_WINDOW_CHUNKS = 10
+        const val END_QUIET_CHUNKS = 8
         // 3s to start talking
         const val NO_SPEECH_CHUNKS = 38
         // 8s

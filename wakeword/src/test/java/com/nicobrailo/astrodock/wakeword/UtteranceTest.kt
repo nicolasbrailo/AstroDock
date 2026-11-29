@@ -1,6 +1,6 @@
 package com.nicobrailo.astrodock.wakeword
 
-import com.nicobrailo.astrodock.wakeword.Utterance.Companion.END_SILENCE_CHUNKS
+import com.nicobrailo.astrodock.wakeword.Utterance.Companion.END_QUIET_CHUNKS
 import com.nicobrailo.astrodock.wakeword.Utterance.Companion.IGNORED_CHUNKS
 import com.nicobrailo.astrodock.wakeword.Utterance.Companion.MAX_CHUNKS
 import com.nicobrailo.astrodock.wakeword.Utterance.Companion.NO_SPEECH_CHUNKS
@@ -18,7 +18,12 @@ class UtteranceTest {
     // A room at -70 dBFS, so speech is anything over -60
     private val floor = -70.0
     private val quietChunk = ShortArray(CHUNK) { if (it % 2 == 0) 5 else -5 }
+    // About -21 dBFS, someone speaking close by
     private val loudChunk = ShortArray(CHUNK) { if (it % 2 == 0) 3000 else -3000 }
+    // About -35: quieter, but within the same voice
+    private val softChunk = ShortArray(CHUNK) { if (it % 2 == 0) 600 else -600 }
+    // About -50: the room around the speaker, well over its floor
+    private val roomChunk = ShortArray(CHUNK) { if (it % 2 == 0) 104 else -104 }
 
     private fun Utterance.feed(chunk: ShortArray, times: Int): Boolean {
         var ended = false
@@ -33,13 +38,72 @@ class UtteranceTest {
         assertFalse(utterance.feed(loudChunk, IGNORED_CHUNKS))
         assertFalse(utterance.feed(loudChunk, 20))
         // A shorter pause is within the sentence
-        assertFalse(utterance.feed(quietChunk, END_SILENCE_CHUNKS - 1))
+        assertFalse(utterance.feed(quietChunk, END_QUIET_CHUNKS - 1))
         assertFalse(utterance.feed(loudChunk, 5))
-        assertTrue(utterance.feed(quietChunk, END_SILENCE_CHUNKS))
+        assertFalse(utterance.feed(quietChunk, END_QUIET_CHUNKS - 1))
+        assertTrue(utterance.feed(quietChunk, 1))
         assertEquals(Utterance.End.SILENCE, utterance.end)
-        val chunks = IGNORED_CHUNKS + 20 + END_SILENCE_CHUNKS - 1 + 5 + END_SILENCE_CHUNKS
+        val chunks = IGNORED_CHUNKS + 20 + END_QUIET_CHUNKS - 1 + 5 + END_QUIET_CHUNKS
         assertEquals(chunks * CHUNK * 2, utterance.pcm().size)
         assertEquals(chunks * 80L, utterance.durationMillis)
+    }
+
+    @Test
+    fun aSpikeDoesNotStartThePauseAgain() {
+        val utterance = Utterance(floor)
+        utterance.feed(loudChunk, IGNORED_CHUNKS + 20)
+        assertFalse(utterance.feed(quietChunk, 4))
+        assertFalse(utterance.feed(loudChunk, 1))
+        // Two of the last ten were speech, the rest quiet: that's the end
+        assertTrue(utterance.feed(quietChunk, 4))
+        assertEquals(Utterance.End.SILENCE, utterance.end)
+    }
+
+    @Test
+    fun takesTheRoomUnderTheSpeakerForQuiet() {
+        val utterance = Utterance(floor)
+        utterance.feed(loudChunk, IGNORED_CHUNKS + 20)
+        // Over the floor, so speech for the floor alone, but far under the voice
+        assertTrue(utterance.feed(roomChunk, END_QUIET_CHUNKS))
+        assertEquals(Utterance.End.SILENCE, utterance.end)
+    }
+
+    @Test
+    fun keepsTheQuieterPartsOfTheSameVoice() {
+        val utterance = Utterance(floor)
+        utterance.feed(loudChunk, IGNORED_CHUNKS + 20)
+        assertFalse(utterance.feed(softChunk, 30))
+        assertNull(utterance.end)
+    }
+
+    // A detector that says speech for the chunks `voice` says, and nothing else
+    private fun detector(voice: (Int) -> Boolean) =
+        SpeechStream(SpeechStreamTest.FakeModel { frame -> if (voice(SpeechStreamTest.FakeModel.chunkOf(frame))) 1f else 0f })
+
+    @Test
+    fun takesANoiseAsLoudAsTheVoiceForQuietWhenTheDetectorSaysSo() {
+        // Speech for the chime and the 20 chunks after it, then noise
+        val utterance = Utterance(floor, detector { it < IGNORED_CHUNKS + 20 })
+        utterance.feed(loudChunk, IGNORED_CHUNKS + 20)
+        // As loud as the voice, which the level alone takes for more of it
+        assertFalse(utterance.feed(loudChunk, END_QUIET_CHUNKS - 1))
+        assertTrue(utterance.feed(loudChunk, 1))
+        assertEquals(Utterance.End.SILENCE, utterance.end)
+    }
+
+    @Test
+    fun stillKeepsOutTheRoomUnderTheSpeakerWithADetector() {
+        // Everything is speech to the detector, as voices around the speaker are
+        val utterance = Utterance(floor, detector { true })
+        utterance.feed(loudChunk, IGNORED_CHUNKS + 20)
+        assertTrue(utterance.feed(roomChunk, END_QUIET_CHUNKS))
+    }
+
+    @Test
+    fun hearsNothingSaidInANoiseTheDetectorSaysIsntSpeech() {
+        val utterance = Utterance(floor, detector { false })
+        utterance.feed(loudChunk, Utterance.NO_SPEECH_CHUNKS)
+        assertEquals(Utterance.End.NOTHING_SAID, utterance.end)
     }
 
     @Test

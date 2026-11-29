@@ -3,6 +3,7 @@
     <string name="state_permission_label">read what AstroDock knows about the room</string>
     <string name="listening">I\'m listening…</string>
     <string name="voice_waiting">…</string>
+    <string name="voice_transcribing">Transcribing…</string>
     <string name="voice_heard">“%1$s”</string>
     <string name="voice_not_sent">Can\'t reach the assistant</string>
     <string name="voice_no_answer">No answer from the assistant</string>

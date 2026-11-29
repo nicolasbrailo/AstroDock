@@ -35,6 +35,30 @@ class VoiceSessionTest {
     }
 
     @Test
+    fun saysItIsTranscribingOnceZmwHomeboardHasIt() {
+        val session = VoiceSession()
+        session.sent(1L, 0)
+        assertTrue(session.processing(1L, 10_000))
+        assertEquals(Shown(Phase.TRANSCRIBING), session.shown)
+        // The wait starts again from there
+        assertFalse(session.expire(ANSWER_MILLIS))
+        assertTrue(session.transcription(1L, "lights on", 12_000))
+        assertEquals(Shown(Phase.HEARD, "lights on"), session.shown)
+        // And only once
+        assertFalse(session.processing(1L, 13_000))
+    }
+
+    @Test
+    fun saysNobodyAnsweredWhileTranscribing() {
+        val session = VoiceSession()
+        session.sent(1L, 0)
+        session.processing(1L, 1_000)
+        assertFalse(session.processing(2L, 1_000))
+        assertTrue(session.expire(1_000 + ANSWER_MILLIS))
+        assertEquals(Shown(Phase.FAILED, failure = Failure.NO_ANSWER), session.shown)
+    }
+
+    @Test
     fun saysNobodyAnswered() {
         val session = VoiceSession()
         session.sent(1L, 0)

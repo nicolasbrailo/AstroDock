@@ -39,6 +39,9 @@ class ListenerService : Service() {
     private lateinit var chime: Chime
     private var state: AstroDockState? = null
     private var models: WakeWordModels? = null
+    // Null if it can't be loaded, which leaves the level alone to say what
+    // is speech: worse, but still a wake word
+    private var vad: SileroVad? = null
     private var modelProblem: String? = null
     private var mic: MicReader? = null
     // Read on the microphone's thread; set from the settings on every update
@@ -120,6 +123,15 @@ class ListenerService : Service() {
             Log.e(TAG, "Can't load the models", e)
             modelProblem = getString(R.string.problem_model, e.message)
         }
+        try {
+            vad = SileroVad(this)
+            Log.i(TAG, "Voice activity detector loaded")
+        } catch (e: Exception) {
+            // IOException for a missing asset, OrtException for one ONNX
+            // Runtime can't read, UnsatisfiedLinkError isn't caught: without
+            // its native code, nothing here would work either
+            Log.e(TAG, "Can't load the voice activity detector, going by the level alone", e)
+        }
         update()
     }
 
@@ -135,6 +147,8 @@ class ListenerService : Service() {
         closeMic()
         models?.close()
         models = null
+        vad?.close()
+        vad = null
         chime.release()
         ListenerStatus.set(listening = false, refusal = Refusal.DISABLED, problem = null)
         super.onDestroy()
@@ -178,7 +192,7 @@ class ListenerService : Service() {
         if (mic != null) return
         val models = models ?: return
         try {
-            val pipeline = Pipeline(models)
+            val pipeline = Pipeline(models, vad)
             val newMic = MicReader(WakeWordDetector.SAMPLE_RATE, source, micListener, pipeline::accept)
             mic = newMic
             micSource = source
@@ -207,8 +221,11 @@ class ListenerService : Service() {
     // until the wake word is heard, then what is said after it, then the
     // detector again. Afresh with each opening of the microphone, so a phrase
     // can't be made of sound from before it last closed.
-    private inner class Pipeline(private val models: WakeWordModels) {
-        private var detector = WakeWordDetector(models)
+    private inner class Pipeline(private val models: WakeWordModels, vad: SileroVad?) {
+        // One stream for the detector and the recording, which take turns
+        // feeding it, since it follows the sound from one frame to the next
+        private val speech = vad?.let { SpeechStream(it) }
+        private var detector = WakeWordDetector(models, speech = speech)
         private var trigger = WakeWordTrigger()
         private var utterance: Utterance? = null
         // The id of the recording under way
@@ -227,7 +244,7 @@ class ListenerService : Service() {
             for (score in scores) {
                 val id = onScore(score)
                 if (id != null) {
-                    utterance = Utterance(detector.noiseFloor ?: DEFAULT_FLOOR_DB)
+                    utterance = Utterance(detector.noiseFloor ?: DEFAULT_FLOOR_DB, speech)
                     utteranceId = id
                     // The rest of this read is lost, a tenth of a second at most
                     return
@@ -242,8 +259,8 @@ class ListenerService : Service() {
             val now = SystemClock.elapsedRealtime()
             if (now - reportedAt >= SKIP_LOG_MILLIS) {
                 reportedAt = now
-                Log.d(TAG, "Ran the models on %d of %d chunks so far".format(
-                    detector.chunksProcessed, detector.chunksIn))
+                Log.d(TAG, "Ran the models on %d of %d chunks so far, the speech detector on %d, %d of them speech".format(
+                    detector.chunksProcessed, detector.chunksIn, detector.chunksHeard, detector.chunksSpeech))
             }
         }
 
@@ -269,7 +286,7 @@ class ListenerService : Service() {
         private fun finish(done: Utterance) {
             utterance = null
             // The windows hold sound from before the recording
-            detector = WakeWordDetector(models)
+            detector = WakeWordDetector(models, speech = speech)
             trigger = WakeWordTrigger()
             val wav = Utterance.wav(done.pcm(), WakeWordDetector.SAMPLE_RATE)
             try {

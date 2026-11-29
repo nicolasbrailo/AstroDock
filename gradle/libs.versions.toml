@@ -16,6 +16,7 @@ preference = "1.2.1"
 recyclerview = "1.4.0"
 viewpager2 = "1.1.0"
 tensorflowLite = "2.17.0"
+onnxruntime = "1.32.0"
 webrtc = "150.7871.01"
 
 [libraries]
@@ -37,6 +38,7 @@ kotlinx-coroutines-test = { group = "org.jetbrains.kotlinx", name = "kotlinx-cor
 okhttp = { group = "com.squareup.okhttp3", name = "okhttp", version.ref = "okhttp" }
 webrtc = { group = "io.github.webrtc-sdk", name = "android", version.ref = "webrtc" }
 tensorflow-lite = { group = "org.tensorflow", name = "tensorflow-lite", version.ref = "tensorflowLite" }
+onnxruntime-android = { group = "com.microsoft.onnxruntime", name = "onnxruntime-android", version.ref = "onnxruntime" }
 paho-mqtt = { group = "org.eclipse.paho", name = "org.eclipse.paho.client.mqttv3", version.ref = "paho" }
 
 [plugins]

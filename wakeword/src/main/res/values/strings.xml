@@ -16,7 +16,7 @@
     <string name="level_closed">Microphone closed</string>
     <string name="level_value">%1$s  %2$.0f dB</string>
     <string name="score_none">Not listening</string>
-    <string name="score_quiet">Quiet, so not scoring (it starts at the first sound)</string>
+    <string name="score_quiet">Nobody speaking, so not scoring (it starts at the first word)</string>
     <string name="score_value">%1$s  %2$.2f (highest in the last 10 s: %3$.2f)</string>
     <string name="heard_now">HEARD (score %1$.2f)</string>
     <string name="pref_microphone_title">Allow the microphone</string>
