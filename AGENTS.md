@@ -342,7 +342,7 @@ All sources are in `app/src/main/java/com/nicobrailo/astrodock/`.
   refuses a client that is still connecting, which then connected anyway, and
   two clients with one client id kick each other off the broker every second
   or so for as long as the process lives. Measured 2026-09-29 after a rename. The photo payload follows the field names the homeboard's photo
-  provider publishes (`albumname`, `albumpath`, `filename`, `local_path`,
+  provider publishes (`immich_id`, `albumname`, `albumpath`, `filename`, `local_path`,
   `src_url`, `gps`, `reverse_geo`, `EXIF DateTimeOriginal`), so one renderer
   reads either device. Immich has no albums on disk, so `albumname` is the
   Immich album and the paths are the server's copy of the original;

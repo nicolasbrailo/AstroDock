@@ -503,7 +503,7 @@ class StateReporter private constructor(private val context: Context) {
     // place names — nothing is looked up.
     fun onPhotoShown(pictureId: String, albumName: String, srcUrl: String?, info: ImmichPictureInfo?) {
         val photo = JSONObject()
-            .put("id", pictureId)
+            .put("immich_id", pictureId)
             .put("albumname", albumName)
             .put("ts", System.currentTimeMillis() / 1000)
         if (srcUrl != null) photo.put("src_url", srcUrl)
