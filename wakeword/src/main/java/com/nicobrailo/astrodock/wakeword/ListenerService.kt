@@ -22,7 +22,15 @@ import java.io.File
 import java.io.IOException
 
 // Listens for the wake word whenever ListenGate allows, and chimes when it
-// hears it. It runs while the wake word is enabled or its settings screen is
+// hears it. With the verify setting on, it doesn't chime yet: the pretrained
+// models fire on TV and conversation, so the 2s that made it fire go to
+// zmw_homeboard (through AstroDock, with the on_wakeword/triggered event),
+// which transcribes them and says whether the phrase was really said
+// (ACTION_VERDICT). Meanwhile AstroDock darkens the screen and the recording
+// carries on, so a command said in the same breath isn't lost; the chime
+// plays once zmw_homeboard says yes, and the recording is dropped if it says
+// no, says it couldn't check (an error, which AstroDock shows), or says
+// nothing within VERDICT_MILLIS (shown as the error no_answer). It runs while the wake word is enabled or its settings screen is
 // open, whether or not the microphone is, since that is what receives
 // AstroDock's state broadcasts (a receiver in the manifest wouldn't get
 // them), and in the foreground, because up to Android 9 an app in the
@@ -47,6 +55,8 @@ class ListenerService : Service() {
     // Read on the microphone's thread; set from the settings on every update
     @Volatile
     private var threshold = WakewordSettings.DEFAULT_THRESHOLD / 100f
+    @Volatile
+    private var verify = true
     // The source the open microphone records from, to notice it changing
     private var micSource: Int? = null
     // After the microphone failed: when to try again, and why it failed
@@ -59,6 +69,33 @@ class ListenerService : Service() {
     // while AstroDock shows that it is listening: the id that AstroDock's
     // events about it, and the replies to them, carry. Null otherwise.
     private var recordingId: Long? = null
+    // Its trigger, the 2s that made the detector fire, saved as it fired
+    private var triggerFile: File? = null
+    // The recording waiting for zmw_homeboard's verdict, and, if it ended
+    // first, what it recorded
+    private var awaitingVerdict: Long? = null
+    private var endedBeforeVerdict: Pair<Utterance, File?>? = null
+    private val verdictTimeout = Runnable {
+        awaitingVerdict?.let { verdict(it, accept = false, heard = null, error = NO_ANSWER) }
+    }
+    // For the microphone's thread: the recording whose chime has started,
+    // and the one to drop
+    @Volatile
+    private var chimedId = 0L
+    @Volatile
+    private var droppedId = 0L
+
+    private val verdictReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action != AstroDockState.ACTION_VERDICT) return
+            verdict(
+                intent.getLongExtra(AstroDockState.EXTRA_ID, 0),
+                intent.getBooleanExtra(AstroDockState.EXTRA_ACCEPT, false),
+                intent.getStringExtra(AstroDockState.EXTRA_HEARD),
+                intent.getStringExtra(AstroDockState.EXTRA_ERROR),
+            )
+        }
+    }
 
     private val stateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -107,6 +144,11 @@ class ListenerService : Service() {
             this, stateReceiver, IntentFilter(AstroDockState.ACTION_STATE),
             AstroDockState.PERMISSION, null, ContextCompat.RECEIVER_EXPORTED,
         )
+        // From AstroDock's main process, which is this app too
+        ContextCompat.registerReceiver(
+            this, verdictReceiver, IntentFilter(AstroDockState.ACTION_VERDICT),
+            AstroDockState.PERMISSION, null, ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
         // Broadcasts only come on a change, so the current state is asked for
         sendBroadcast(
             Intent(AstroDockState.ACTION_REQUEST_STATE).setPackage(AstroDockState.ASTRODOCK_PACKAGE),
@@ -144,6 +186,7 @@ class ListenerService : Service() {
     override fun onDestroy() {
         main.removeCallbacks(retry)
         unregisterReceiver(stateReceiver)
+        unregisterReceiver(verdictReceiver)
         closeMic()
         models?.close()
         models = null
@@ -166,6 +209,7 @@ class ListenerService : Service() {
         val refusal = ListenGate.refusal(enabled, WakewordSettings.micGranted(this), state, onScreen)
         val source = WakewordSettings.source(this)
         threshold = WakewordSettings.threshold(this) / 100f
+        verify = WakewordSettings.verify(this)
         // A new source needs a new recording
         if (micSource != null && micSource != source) closeMic()
         val now = SystemClock.elapsedRealtime()
@@ -228,11 +272,9 @@ class ListenerService : Service() {
         private var detector = WakeWordDetector(models, speech = speech)
         private var trigger = WakeWordTrigger()
         private var utterance: Utterance? = null
-        // The id of the recording under way, and the score and sound that
-        // started it
+        // The id of the recording under way, and whether its chime has started
         private var utteranceId = 0L
-        private var triggerScore = 0f
-        private var triggerAudio = ShortArray(0)
+        private var chimed = false
         // What the detector heard last, to send what made it fire
         private val recent = RecentAudio(TRIGGER_SAMPLES)
         private var reportedAt = SystemClock.elapsedRealtime()
@@ -241,6 +283,16 @@ class ListenerService : Service() {
         fun accept(samples: ShortArray, count: Int) {
             val current = utterance
             if (current != null) {
+                if (droppedId == utteranceId) {
+                    // zmw_homeboard said the phrase wasn't said
+                    utterance = null
+                    restart()
+                    return
+                }
+                if (!chimed && chimedId == utteranceId) {
+                    current.chimeStarted()
+                    chimed = true
+                }
                 if (current.accept(samples, count)) finish(current)
                 return
             }
@@ -251,16 +303,16 @@ class ListenerService : Service() {
             val processed = detector.chunksProcessed
             val scores = detector.accept(samples, count)
             for (score in scores) {
-                val id = onScore(score)
-                if (id != null) {
-                    utterance = Utterance(detector.noiseFloor ?: DEFAULT_FLOOR_DB, speech)
-                    utteranceId = id
-                    triggerScore = score
-                    triggerAudio = recent.snapshot()
-                    recent.clear()
-                    // The rest of this read is lost, a tenth of a second at most
-                    return
-                }
+                val id = onScore(score) ?: continue
+                val verifying = verify
+                utterance = Utterance(detector.noiseFloor ?: DEFAULT_FLOOR_DB, speech, chimeAtStart = !verifying)
+                utteranceId = id
+                chimed = !verifying
+                val trigger = saveTrigger(id, recent.snapshot())
+                recent.clear()
+                main.post { heard(id, score, verifying, trigger) }
+                // The rest of this read is lost, a tenth of a second at most
+                return
             }
             // Nothing run through the models: the room is quiet
             val skipping = scores.isEmpty() && detector.chunksProcessed == processed
@@ -282,24 +334,19 @@ class ListenerService : Service() {
             val id = if (heard) WakewordSettings.nextRecordingId(this@ListenerService) else null
             // The near misses too, which is what tuning the threshold goes by
             if (score >= LOG_SCORE) Log.d(TAG, "Score %.2f".format(score))
-            main.post {
-                ListenerStatus.score(score)
-                if (id != null) {
-                    Log.i(TAG, "Heard the wake word, score %.2f, recording $id".format(score))
-                    chime.play()
-                    ListenerStatus.heard(score)
-                    recordingId = id
-                    sendListening(true, id)
-                }
-            }
+            main.post { ListenerStatus.score(score) }
             return id
+        }
+
+        // The windows hold sound from before the recording
+        private fun restart() {
+            detector = WakeWordDetector(models, speech = speech)
+            trigger = WakeWordTrigger()
         }
 
         private fun finish(done: Utterance) {
             utterance = null
-            // The windows hold sound from before the recording
-            detector = WakeWordDetector(models, speech = speech)
-            trigger = WakeWordTrigger()
+            restart()
             val wav = Utterance.wav(done.pcm(), WakeWordDetector.SAMPLE_RATE)
             try {
                 File(filesDir, LAST_RECORDING).writeBytes(wav)
@@ -309,84 +356,152 @@ class ListenerService : Service() {
             Log.i(TAG, "Recorded %d ms, ended by %s".format(done.durationMillis, done.end))
             // Nothing said is nothing to send
             val id = utteranceId
-            val sent = if (done.end == Utterance.End.NOTHING_SAID) {
-                null
-            } else {
-                saveToSend(id, wav, Utterance.wav(Utterance.pcm(triggerAudio), WakeWordDetector.SAMPLE_RATE), triggerScore)
-            }
-            main.post { recorded(done, id, sent) }
+            // Nothing said is nothing to send
+            val file = if (done.end == Utterance.End.NOTHING_SAID) null else save(id, "$id.wav", wav)
+            main.post { recorded(done, id, file) }
         }
+
+        // The 2s before the phrase was heard, for AstroDock to send on
+        private fun saveTrigger(id: Long, samples: ShortArray): File? =
+            save(id, "$id.trigger.wav", Utterance.wav(Utterance.pcm(samples), WakeWordDetector.SAMPLE_RATE))
     }
 
-    // What AstroDock sends on and then deletes: the recording, and the sound
-    // that made the detector fire, with its score
-    private class ToSend(val file: File, val trigger: File, val score: Float) {
-        fun delete() {
-            file.delete()
-            trigger.delete()
-        }
-    }
-
-    // Copies of the recording and its trigger for AstroDock, named by its id.
-    // Null if they can't be written. On the microphone's thread.
-    private fun saveToSend(id: Long, wav: ByteArray, triggerWav: ByteArray, score: Float): ToSend? {
-        val dir = File(filesDir, AstroDockState.UTTERANCES_DIR)
-        val sent = ToSend(File(dir, "$id.wav"), File(dir, "$id.trigger.wav"), score)
+    // A file for AstroDock to send and then delete. Null if it can't be
+    // written. On the microphone's thread.
+    private fun save(id: Long, name: String, wav: ByteArray): File? {
+        val file = File(File(filesDir, AstroDockState.UTTERANCES_DIR), name)
         return try {
-            dir.mkdirs()
-            sent.file.writeBytes(wav)
-            sent.trigger.writeBytes(triggerWav)
-            sent
+            file.parentFile?.mkdirs()
+            file.writeBytes(wav)
+            file
         } catch (e: IOException) {
-            Log.w(TAG, "Can't save the recording to send", e)
-            sent.delete()
+            Log.w(TAG, "Can't save $name of recording $id", e)
+            file.delete()
             null
         }
     }
 
-    // A recording ended, null if cut short by the microphone closing; sent
-    // is what to send, if there is anything
-    private fun recorded(done: Utterance?, id: Long? = recordingId, sent: ToSend? = null) {
-        // Not the one AstroDock was told of: the microphone closed first
-        if (id == null || id != recordingId) {
-            sent?.delete()
+    // The wake word was heard and recording id started, with trigger the
+    // sound that made the detector fire
+    private fun heard(id: Long, score: Float, verifying: Boolean, trigger: File?) {
+        Log.i(TAG, "Heard the wake word, score %.2f, recording $id%s".format(score, if (verifying) ", waiting for the verdict" else ""))
+        ListenerStatus.heard(score)
+        recordingId = id
+        triggerFile = trigger
+        if (verifying) {
+            awaitingVerdict = id
+            main.removeCallbacks(verdictTimeout)
+            main.postDelayed(verdictTimeout, VERDICT_MILLIS)
+        } else {
+            chime.play()
+        }
+        sendListening(true, id, verifying, trigger, score)
+    }
+
+    // zmw_homeboard's verdict on recording id's trigger. An error, which
+    // NO_ANSWER is for none in time, means it couldn't check, whatever accept
+    // says.
+    private fun verdict(id: Long, accept: Boolean, heard: String?, error: String? = null) {
+        if (id != awaitingVerdict) {
+            Log.i(TAG, "Dropping a verdict on recording $id: not the one waiting for it")
             return
         }
+        awaitingVerdict = null
+        main.removeCallbacks(verdictTimeout)
+        val ended = endedBeforeVerdict
+        endedBeforeVerdict = null
+        if (accept && error == null) {
+            Log.i(TAG, "zmw_homeboard heard the wake word in recording $id: '$heard'")
+            ListenerStatus.verdict(true, heard, null)
+            chime.play()
+            chimedId = id
+            sendListening(true, id)
+            if (ended != null) recorded(ended.first, id, ended.second)
+            return
+        }
+        when {
+            error == NO_ANSWER -> Log.i(TAG, "No verdict on recording $id in ${VERDICT_MILLIS}ms, dropping it")
+            error != null -> Log.w(TAG, "zmw_homeboard couldn't check recording $id ($error), dropping it")
+            else -> Log.i(TAG, "zmw_homeboard didn't hear the wake word in recording $id ('$heard'), dropping it")
+        }
+        ListenerStatus.verdict(false, heard, error)
+        droppedId = id
+        ended?.second?.delete()
         recordingId = null
-        if (done != null && sent != null) {
-            sendUtterance(id, sent, done)
+        triggerFile?.delete()
+        triggerFile = null
+        sendListening(false, id, error = error)
+    }
+
+    // A recording ended, null if cut short by the microphone closing; file
+    // is what to send, if there is anything
+    private fun recorded(done: Utterance?, id: Long? = recordingId, file: File? = null) {
+        // Not the one AstroDock was told of: the microphone closed first, or
+        // zmw_homeboard said no
+        if (id == null || id != recordingId) {
+            file?.delete()
+            return
+        }
+        if (done != null && awaitingVerdict == id) {
+            // Sent, or not, once the verdict comes
+            endedBeforeVerdict = done to file
+            return
+        }
+        if (awaitingVerdict == id) {
+            awaitingVerdict = null
+            main.removeCallbacks(verdictTimeout)
+            endedBeforeVerdict?.second?.delete()
+            endedBeforeVerdict = null
+        }
+        recordingId = null
+        val trigger = triggerFile
+        triggerFile = null
+        if (done != null && file != null) {
+            sendUtterance(id, file, trigger, done)
         } else {
+            trigger?.delete()
             sendListening(false, id)
         }
         if (done != null) ListenerStatus.recorded(done.durationMillis, done.end!!.name.lowercase())
     }
 
     // Hands the recording to AstroDock, which sends it on and shows that it
-    // is waiting for the answer
-    private fun sendUtterance(id: Long, sent: ToSend, done: Utterance) {
+    // is waiting for the answer, and deletes the files
+    private fun sendUtterance(id: Long, file: File, trigger: File?, done: Utterance) {
         Log.i(TAG, "Handing over recording $id")
         sendBroadcast(
             Intent(AstroDockState.ACTION_UTTERANCE)
                 .setPackage(AstroDockState.ASTRODOCK_PACKAGE)
                 .putExtra(AstroDockState.EXTRA_ID, id)
-                .putExtra(AstroDockState.EXTRA_PATH, sent.file.absolutePath)
-                .putExtra(AstroDockState.EXTRA_TRIGGER_PATH, sent.trigger.absolutePath)
-                .putExtra(AstroDockState.EXTRA_SCORE, sent.score)
+                .putExtra(AstroDockState.EXTRA_PATH, file.absolutePath)
+                .putExtra(AstroDockState.EXTRA_TRIGGER_PATH, trigger?.absolutePath)
                 .putExtra(AstroDockState.EXTRA_DURATION_MILLIS, done.durationMillis)
                 .putExtra(AstroDockState.EXTRA_END, done.end!!.name.lowercase()),
             AstroDockState.PERMISSION,
         )
     }
 
-    // Tells AstroDock's slideshow to show, or stop showing, that it is listening
-    private fun sendListening(listening: Boolean, id: Long) {
-        sendBroadcast(
-            Intent(AstroDockState.ACTION_LISTENING)
-                .setPackage(AstroDockState.ASTRODOCK_PACKAGE)
-                .putExtra(AstroDockState.EXTRA_LISTENING, listening)
-                .putExtra(AstroDockState.EXTRA_ID, id),
-            AstroDockState.PERMISSION,
-        )
+    // Tells AstroDock's slideshow to show, or stop showing, that it is
+    // listening. The first of a recording also has its trigger and score,
+    // which AstroDock sends to zmw_homeboard, and verifying true while
+    // waiting for its verdict. One that stops it may have the error that did.
+    private fun sendListening(
+        listening: Boolean,
+        id: Long,
+        verifying: Boolean = false,
+        trigger: File? = null,
+        score: Float? = null,
+        error: String? = null,
+    ) {
+        val intent = Intent(AstroDockState.ACTION_LISTENING)
+            .setPackage(AstroDockState.ASTRODOCK_PACKAGE)
+            .putExtra(AstroDockState.EXTRA_LISTENING, listening)
+            .putExtra(AstroDockState.EXTRA_ID, id)
+            .putExtra(AstroDockState.EXTRA_VERIFYING, verifying)
+        trigger?.let { intent.putExtra(AstroDockState.EXTRA_TRIGGER_PATH, it.absolutePath) }
+        score?.let { intent.putExtra(AstroDockState.EXTRA_SCORE, it) }
+        error?.let { intent.putExtra(AstroDockState.EXTRA_ERROR, it) }
+        sendBroadcast(intent, AstroDockState.PERMISSION)
     }
 
     // Usually another app holding the microphone, which up to Android 9 makes
@@ -431,6 +546,14 @@ class ListenerService : Service() {
         // What is sent of the sound before the wake word was heard: 2s, as
         // far back as its score looks (WakeWordDetector.BACKLOG_CHUNKS)
         private const val TRIGGER_SAMPLES = 2 * WakeWordDetector.SAMPLE_RATE
+        // How long to wait for zmw_homeboard's verdict: about 0.3s is usual
+        // (Canary on the 2s, measured 2026-12-02), but zmw_homeboard gives
+        // zmw_speech_to_text 3s before it answers with stt_timeout, which
+        // should get here to be shown, and the Portal's Wi-Fi now and then
+        // adds 0.2s each way
+        private const val VERDICT_MILLIS = 4_000L
+        // The error for no verdict in time
+        private const val NO_ANSWER = "no_answer"
         // For a recording that starts before the floor is known
         private const val DEFAULT_FLOOR_DB = -70.0
         // In filesDir, played back by the Wake Word screen

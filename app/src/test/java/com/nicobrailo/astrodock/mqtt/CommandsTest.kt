@@ -50,6 +50,7 @@ class CommandsTest {
         assertEquals(CommandKind.VOICE_PROCESSING, Commands.kind("${prefix}cmd/voice/processing", prefix))
         assertEquals(CommandKind.VOICE_TRANSCRIPTION, Commands.kind("${prefix}cmd/voice/transcription", prefix))
         assertEquals(CommandKind.VOICE_RESULT, Commands.kind("${prefix}cmd/voice/result", prefix))
+        assertEquals(CommandKind.VOICE_WAKEWORD, Commands.kind("${prefix}cmd/voice/wakeword", prefix))
         // What we send isn't a command
         assertNull(Commands.kind("${prefix}on_wakeword/recording", prefix))
     }

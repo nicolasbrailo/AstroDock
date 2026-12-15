@@ -1,6 +1,7 @@
 package com.nicobrailo.astrodock.voice
 
 import com.nicobrailo.astrodock.voice.VoiceSession.Companion.ANSWERED_MILLIS
+import com.nicobrailo.astrodock.voice.VoiceSession.Companion.CHECKING_MILLIS
 import com.nicobrailo.astrodock.voice.VoiceSession.Companion.ANSWER_MILLIS
 import com.nicobrailo.astrodock.voice.VoiceSession.Companion.FAILED_MILLIS
 import com.nicobrailo.astrodock.voice.VoiceSession.Companion.LISTENING_MILLIS
@@ -56,6 +57,52 @@ class VoiceSessionTest {
         assertFalse(session.processing(2L, 1_000))
         assertTrue(session.expire(1_000 + ANSWER_MILLIS))
         assertEquals(Shown(Phase.FAILED, failure = Failure.NO_ANSWER), session.shown)
+    }
+
+    @Test
+    fun staysDarkWhileTheWakeWordIsChecked() {
+        val session = VoiceSession()
+        session.checking(0)
+        assertEquals(Shown(Phase.CHECKING), session.shown)
+        // Confirmed: listening as usual
+        session.listening(300)
+        assertEquals(Shown(Phase.LISTENING), session.shown)
+    }
+
+    @Test
+    fun goesAwayWhenTheWakeWordIsTurnedDown() {
+        val session = VoiceSession()
+        session.checking(0)
+        session.stopped()
+        assertNull(session.shown)
+    }
+
+    @Test
+    fun saysWhenTheWakeWordCouldNotBeChecked() {
+        val session = VoiceSession()
+        session.checking(0)
+        session.stopped("stt_timeout", 3_000)
+        assertEquals(Shown(Phase.FAILED, "stt_timeout", Failure.UNAVAILABLE), session.shown)
+        assertTrue(session.expire(3_000 + FAILED_MILLIS))
+        assertNull(session.shown)
+    }
+
+    @Test
+    fun anErrorOnlyEndsListening() {
+        // A late one doesn't replace a request already on its way
+        val session = VoiceSession()
+        session.sent(1L, 0)
+        session.stopped("no_answer", 1_000)
+        assertEquals(Shown(Phase.WAITING), session.shown)
+    }
+
+    @Test
+    fun givesUpCheckingIfTheListenerNeverSaysItIsOver() {
+        val session = VoiceSession()
+        session.checking(0)
+        assertFalse(session.expire(CHECKING_MILLIS - 1))
+        assertTrue(session.expire(CHECKING_MILLIS))
+        assertNull(session.shown)
     }
 
     @Test

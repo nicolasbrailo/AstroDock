@@ -26,6 +26,10 @@ object Voice {
     private val listeners = mutableSetOf<(VoiceSession.Shown?) -> Unit>()
     private val main = Handler(Looper.getMainLooper())
     private val expire = Runnable { update { session.expire(it) } }
+    // The last recording sent with on_wakeword/triggered, and its score,
+    // which goes with on_wakeword/recording too
+    private var triggeredId = 0L
+    private var triggerScore = Float.NaN
 
     // What is on screen now. A deadline may have passed without expire
     // running, since a delay posted to a Handler doesn't count the time the
@@ -37,17 +41,47 @@ object Voice {
             return session.shown
         }
 
-    // The wake word was heard, and recording id started
-    fun listening(context: Context, id: Long) {
-        StateReporter.get(context).sendWakewordTriggered(id)
-        update { session.listening(it) }
+    // The wake word was heard, and recording id started. The first time
+    // for an id, it goes to zmw_homeboard with its trigger, and, if
+    // verifying, the screen only goes dark while zmw_homeboard checks it;
+    // the listener says so again once it has.
+    fun listening(context: Context, id: Long, verifying: Boolean, trigger: File?, score: Float) {
+        if (id != triggeredId) {
+            triggeredId = id
+            triggerScore = score
+            StateReporter.get(context).sendWakewordTriggered(id, trigger, score)
+        }
+        update { if (verifying) session.checking(it) else session.listening(it) }
     }
 
-    fun stopped() = update { session.stopped() }
+    // zmw_homeboard's verdict on whether recording id's trigger was the wake
+    // word, which the listener, in ":wakeword", waits for; error if it
+    // couldn't check, which the listener stops for, and says so (stopped)
+    fun verdict(context: Context, id: Long, accept: Boolean, heard: String?, error: String?) {
+        if (error != null) {
+            Log.w(TAG, "zmw_homeboard couldn't check recording $id: $error")
+        } else {
+            Log.i(TAG, "zmw_homeboard says recording $id ${if (accept) "was" else "wasn't"} the wake word: '$heard'")
+        }
+        context.sendBroadcast(
+            Intent(StateBroadcast.ACTION_VERDICT)
+                .setPackage(context.packageName)
+                .putExtra(StateBroadcast.EXTRA_ID, id)
+                .putExtra(StateBroadcast.EXTRA_ACCEPT, accept)
+                .putExtra(StateBroadcast.EXTRA_HEARD, heard)
+                .putExtra(StateBroadcast.EXTRA_ERROR, error),
+            StateBroadcast.PERMISSION,
+        )
+    }
+
+    // The listener stopped without a recording to send; error if it was for
+    // one, which is shown
+    fun stopped(error: String? = null) = update { session.stopped(error, it) }
 
     // A recording to send on, with the sound that made the wake word fire.
     // The files are deleted whether or not they could be.
-    fun utterance(context: Context, id: Long, file: File, trigger: File?, score: Float, durationMillis: Long, end: String) {
+    fun utterance(context: Context, id: Long, file: File, trigger: File?, durationMillis: Long, end: String) {
+        val score = if (id == triggeredId) triggerScore else Float.NaN
         val sent = StateReporter.get(context).sendUtterance(id, file, trigger, score, durationMillis, end)
         update { if (sent) session.sent(id, it) else session.notSent(it) }
     }
@@ -103,9 +137,15 @@ class VoiceReceiver : BroadcastReceiver() {
         when (intent.action) {
             StateBroadcast.ACTION_LISTENING ->
                 if (intent.getBooleanExtra(StateBroadcast.EXTRA_LISTENING, false)) {
-                    Voice.listening(context, intent.getLongExtra(StateBroadcast.EXTRA_ID, 0))
+                    Voice.listening(
+                        context,
+                        intent.getLongExtra(StateBroadcast.EXTRA_ID, 0),
+                        intent.getBooleanExtra(StateBroadcast.EXTRA_VERIFYING, false),
+                        intent.getStringExtra(StateBroadcast.EXTRA_TRIGGER_PATH)?.let { File(it) },
+                        intent.getFloatExtra(StateBroadcast.EXTRA_SCORE, Float.NaN),
+                    )
                 } else {
-                    Voice.stopped()
+                    Voice.stopped(intent.getStringExtra(StateBroadcast.EXTRA_ERROR))
                 }
             StateBroadcast.ACTION_UTTERANCE -> {
                 val id = intent.getLongExtra(StateBroadcast.EXTRA_ID, 0)
@@ -113,7 +153,6 @@ class VoiceReceiver : BroadcastReceiver() {
                 Voice.utterance(
                     context, id, File(path),
                     intent.getStringExtra(StateBroadcast.EXTRA_TRIGGER_PATH)?.let { File(it) },
-                    intent.getFloatExtra(StateBroadcast.EXTRA_SCORE, Float.NaN),
                     intent.getLongExtra(StateBroadcast.EXTRA_DURATION_MILLIS, 0),
                     intent.getStringExtra(StateBroadcast.EXTRA_END) ?: "",
                 )

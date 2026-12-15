@@ -30,9 +30,25 @@ data class AstroDockState(
         // The other way: the wake word was heard and what follows is being
         // recorded (true), or that is over (false), for the slideshow to show.
         // With EXTRA_ID, the id that the recording will have, a Long that goes
-        // up by one with every wake word.
+        // up by one with every wake word. The first, as the phrase is heard,
+        // also has EXTRA_TRIGGER_PATH and EXTRA_SCORE, for AstroDock to send
+        // on, and EXTRA_VERIFYING true if it waits for zmw_homeboard to say
+        // the phrase was really said (ACTION_VERDICT): the screen goes dark,
+        // and a second, with EXTRA_VERIFYING false, follows if it was.
         const val ACTION_LISTENING = "com.nicobrailo.astrodock.action.LISTENING"
         const val EXTRA_LISTENING = "listening"
+        const val EXTRA_VERIFYING = "verifying"
+        // The other way again, from AstroDock: whether zmw_homeboard heard
+        // the wake word in recording EXTRA_ID's trigger (EXTRA_ACCEPT), and
+        // what it heard there (EXTRA_HEARD, for the log), or, with
+        // EXTRA_ERROR, that it couldn't check (its code, eg stt_timeout).
+        // EXTRA_ERROR also goes with a false EXTRA_LISTENING that ends a
+        // recording for that reason, or for no verdict in time (no_answer),
+        // for AstroDock to show.
+        const val ACTION_VERDICT = "com.nicobrailo.astrodock.action.WAKEWORD_VERDICT"
+        const val EXTRA_ACCEPT = "accept"
+        const val EXTRA_HEARD = "heard"
+        const val EXTRA_ERROR = "error"
         // What was said after the wake word, recorded, for AstroDock to send
         // on to zmw_homeboard: a WAV file in UTTERANCES_DIR, under filesDir,
         // which both processes can read, being one app. AstroDock deletes it

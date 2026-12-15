@@ -107,6 +107,30 @@ class UtteranceTest {
     }
 
     @Test
+    fun countsWhatIsSaidBeforeALateChime() {
+        // The chime waits for zmw_homeboard: what is said before it is speech
+        val utterance = Utterance(floor, chimeAtStart = false)
+        utterance.feed(loudChunk, 4)
+        utterance.chimeStarted()
+        // The chime, loud but neither speech nor silence
+        assertFalse(utterance.feed(loudChunk, IGNORED_CHUNKS))
+        // Then the pause after the speech before it ends it
+        assertTrue(utterance.feed(quietChunk, END_QUIET_CHUNKS))
+        assertEquals(Utterance.End.SILENCE, utterance.end)
+    }
+
+    @Test
+    fun ignoresQuietUnderALateChime() {
+        val utterance = Utterance(floor, chimeAtStart = false)
+        utterance.feed(loudChunk, 20)
+        utterance.chimeStarted()
+        // Quiet chunks while the chime plays don't count towards the end
+        assertFalse(utterance.feed(quietChunk, IGNORED_CHUNKS))
+        assertFalse(utterance.feed(quietChunk, END_QUIET_CHUNKS - 1))
+        assertTrue(utterance.feed(quietChunk, 1))
+    }
+
+    @Test
     fun givesUpWhenNothingIsSaid() {
         val utterance = Utterance(floor)
         // The chime alone isn't speech, so the silence after it doesn't end it

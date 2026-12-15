@@ -25,17 +25,27 @@ import java.nio.ByteOrder
 //   again, as it did when the quiet had to be unbroken;
 // - or after NO_SPEECH_CHUNKS if nobody says anything;
 // - or at MAX_CHUNKS whatever happens, since a noisy room may never be quiet.
-// The first IGNORED_CHUNKS are the chime, which is recorded but is neither
-// speech nor silence.
+// The IGNORED_CHUNKS from when the chime starts are the chime, which is
+// recorded but is neither speech nor silence. That is the start, unless the
+// chime waits for zmw_homeboard to confirm the phrase (chimeAtStart false,
+// then chimeStarted()): what is said meanwhile counts as usual.
 //
 // Used on the microphone's thread.
-class Utterance(private val floorDb: Double, private val speech: SpeechStream? = null) {
+class Utterance(
+    private val floorDb: Double,
+    private val speech: SpeechStream? = null,
+    chimeAtStart: Boolean = true,
+) {
     enum class End { SILENCE, NOTHING_SAID, TOO_LONG }
 
     private val audio = ByteArrayOutputStream()
     private val chunk = ShortArray(WakeWordDetector.CHUNK)
     private var filled = 0
     private var chunks = 0
+    // The chunks that are the chime: after ignoreFrom, up to ignoreUntil
+    private var ignoreFrom = 0
+    private var ignoreUntil = if (chimeAtStart) IGNORED_CHUNKS else 0
+
     // The loudest speech so far, null before any
     private var peakDb: Double? = null
     // Whether each of the last END_WINDOW_CHUNKS was speech, oldest first
@@ -74,7 +84,7 @@ class Utterance(private val floorDb: Double, private val speech: SpeechStream? =
 
         // Every chunk, the chime's too, since the stream must be fed in order
         val voice = speech?.chunk(chunk) ?: true
-        if (chunks > IGNORED_CHUNKS) {
+        if (chunks <= ignoreFrom || chunks > ignoreUntil) {
             val db = MicReader.dbfs(sumSquares, chunk.size)
             val peak = peakDb
             val threshold = if (peak == null) floorDb + SPEECH_DB else maxOf(floorDb + SPEECH_DB, peak - BELOW_PEAK_DB)
@@ -92,6 +102,12 @@ class Utterance(private val floorDb: Double, private val speech: SpeechStream? =
             chunks >= MAX_CHUNKS -> End.TOO_LONG
             else -> null
         }
+    }
+
+    // The chime starts now: the next IGNORED_CHUNKS are it
+    fun chimeStarted() {
+        ignoreFrom = chunks
+        ignoreUntil = chunks + IGNORED_CHUNKS
     }
 
     val durationMillis: Long get() = chunks * 1000L * WakeWordDetector.CHUNK / WakeWordDetector.SAMPLE_RATE

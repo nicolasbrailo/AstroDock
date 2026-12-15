@@ -30,6 +30,21 @@ object StateBroadcast {
     // word). See Voice.
     const val ACTION_LISTENING = "com.nicobrailo.astrodock.action.LISTENING"
     const val EXTRA_LISTENING = "listening"
+    // On the first, as the phrase is heard: whether the listener waits for
+    // zmw_homeboard to confirm it (ACTION_VERDICT) before it chimes, while
+    // the screen goes dark; a second, not verifying, follows if it does. The
+    // first also has EXTRA_TRIGGER_PATH and EXTRA_SCORE, sent on with
+    // on_wakeword/triggered.
+    const val EXTRA_VERIFYING = "verifying"
+    // To the listener: zmw_homeboard's verdict on recording EXTRA_ID's
+    // trigger, and what it heard there
+    const val ACTION_VERDICT = "com.nicobrailo.astrodock.action.WAKEWORD_VERDICT"
+    const val EXTRA_ACCEPT = "accept"
+    const val EXTRA_HEARD = "heard"
+    // With EXTRA_LISTENING false: the error that stopped the recording,
+    // zmw_homeboard's code (eg stt_timeout), or no_answer for no verdict in
+    // time, which the overlay shows
+    const val EXTRA_ERROR = "error"
     // A recording of what was said after the wake word, to send on (see
     // StateReporter.sendUtterance): a WAV file, deleted once sent. It also
     // means the listening is over.

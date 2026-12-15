@@ -11,19 +11,38 @@
         android:orientation="vertical"
         android:padding="24dp">
 
-        <com.google.android.material.switchmaterial.SwitchMaterial
-            android:id="@+id/enabled"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="@string/calls_enabled"
-            android:textSize="20sp" />
-
+        <!-- Only while the MQTT broker sets the settings, which are then hidden
+             (MANAGED.md) -->
         <TextView
+            android:id="@+id/managed"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:text="@string/calls_enabled_summary"
-            android:textSize="16sp" />
+            android:layout_marginBottom="16dp"
+            android:text="@string/config_managed_note_summary"
+            android:textSize="16sp"
+            android:visibility="gone" />
+
+        <!-- Hidden while the MQTT broker sets these (MANAGED.md) -->
+        <LinearLayout
+            android:id="@+id/enabled_settings"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <com.google.android.material.switchmaterial.SwitchMaterial
+                android:id="@+id/enabled"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/calls_enabled"
+                android:textSize="20sp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="@string/calls_enabled_summary"
+                android:textSize="16sp" />
+        </LinearLayout>
 
         <!-- Only while calls are on and the camera or microphone is missing -->
         <LinearLayout
@@ -49,78 +68,87 @@
                 android:text="@string/system_call_button" />
         </LinearLayout>
 
-        <com.google.android.material.switchmaterial.SwitchMaterial
-            android:id="@+id/auto_answer"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:text="@string/calls_auto_answer"
-            android:textSize="20sp" />
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:text="@string/calls_auto_answer_summary"
-            android:textSize="16sp" />
-
-        <!-- Disabled while it doesn't answer by itself -->
+        <!-- Hidden while the MQTT broker sets these (MANAGED.md) -->
         <LinearLayout
+            android:id="@+id/answer_settings"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:orientation="horizontal">
+            android:orientation="vertical">
 
-            <TextView
-                android:id="@+id/auto_answer_delay_title"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:text="@string/calls_auto_answer_delay"
-                android:textSize="20sp" />
-
-            <TextView
-                android:id="@+id/auto_answer_delay_value"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:textSize="20sp" />
-        </LinearLayout>
-
-        <!-- valueTo and the default are Calls.AUTO_ANSWER_*_SECONDS -->
-        <com.google.android.material.slider.Slider
-            android:id="@+id/auto_answer_delay"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:stepSize="1"
-            android:value="3"
-            android:valueFrom="0"
-            android:valueTo="10" />
-
-        <!-- Tapping it edits the list -->
-        <LinearLayout
-            android:id="@+id/allowed_row"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:background="?android:attr/selectableItemBackground"
-            android:orientation="vertical"
-            android:paddingTop="8dp"
-            android:paddingBottom="8dp">
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/calls_allowed"
-                android:textSize="20sp" />
-
-            <TextView
-                android:id="@+id/allowed"
+            <com.google.android.material.switchmaterial.SwitchMaterial
+                android:id="@+id/auto_answer"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:text="@string/calls_auto_answer"
+                android:textSize="20sp" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="@string/calls_auto_answer_summary"
                 android:textSize="16sp" />
+
+            <!-- Disabled while it doesn't answer by itself -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/auto_answer_delay_title"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="@string/calls_auto_answer_delay"
+                    android:textSize="20sp" />
+
+                <TextView
+                    android:id="@+id/auto_answer_delay_value"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:textSize="20sp" />
+            </LinearLayout>
+
+            <!-- valueTo and the default are Calls.AUTO_ANSWER_*_SECONDS -->
+            <com.google.android.material.slider.Slider
+                android:id="@+id/auto_answer_delay"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:stepSize="1"
+                android:value="3"
+                android:valueFrom="0"
+                android:valueTo="10" />
+
+            <!-- Tapping it edits the list -->
+            <LinearLayout
+                android:id="@+id/allowed_row"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:background="?android:attr/selectableItemBackground"
+                android:orientation="vertical"
+                android:paddingTop="8dp"
+                android:paddingBottom="8dp">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/calls_allowed"
+                    android:textSize="20sp" />
+
+                <TextView
+                    android:id="@+id/allowed"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:textSize="16sp" />
+            </LinearLayout>
         </LinearLayout>
 
         <View
+            android:id="@+id/settings_divider"
             android:layout_width="match_parent"
             android:layout_height="1dp"
             android:layout_marginTop="16dp"

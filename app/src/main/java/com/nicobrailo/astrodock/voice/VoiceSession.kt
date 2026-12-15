@@ -2,6 +2,9 @@ package com.nicobrailo.astrodock.voice
 
 // What the overlay says from the wake word to the answer, as one request at a
 // time goes through it:
+// - CHECKING: the wake word was heard and what follows is being recorded,
+//   while zmw_homeboard checks the phrase was really said: dark, no words,
+//   no chime;
 // - LISTENING: the wake word was heard and what follows is being recorded;
 // - WAITING: the recording went to zmw_homeboard, and nothing came back yet;
 // - TRANSCRIBING: zmw_homeboard has it, and handed it to zmw_speech_to_text,
@@ -15,11 +18,13 @@ package com.nicobrailo.astrodock.voice
 //
 // Pure, so it is unit tested; times are SystemClock.elapsedRealtime().
 class VoiceSession {
-    enum class Phase { LISTENING, WAITING, TRANSCRIBING, HEARD, ANSWERED, FAILED }
-    enum class Failure { NOT_SENT, NO_ANSWER, NOTHING_UNDERSTOOD }
+    enum class Phase { CHECKING, LISTENING, WAITING, TRANSCRIBING, HEARD, ANSWERED, FAILED }
+    // UNAVAILABLE: zmw_homeboard couldn't check the wake word, or didn't
+    // answer in time, with the reason as the text
+    enum class Failure { NOT_SENT, NO_ANSWER, NOTHING_UNDERSTOOD, UNAVAILABLE }
 
-    // text is what was understood for HEARD and the result for ANSWERED;
-    // failure only for FAILED
+    // text is what was understood for HEARD, the result for ANSWERED, and
+    // the error code for an UNAVAILABLE failure; failure only for FAILED
     data class Shown(val phase: Phase, val text: String? = null, val failure: Failure? = null)
 
     // Null while the overlay is down
@@ -34,12 +39,20 @@ class VoiceSession {
     var deadline: Long? = null
         private set
 
+    fun checking(now: Long) = show(Shown(Phase.CHECKING), null, now + CHECKING_MILLIS)
+
     fun listening(now: Long) = show(Shown(Phase.LISTENING), null, now + LISTENING_MILLIS)
 
-    // The listener stopped without a recording to send: nothing was said, or
-    // the microphone closed
-    fun stopped() {
-        if (shown?.phase == Phase.LISTENING) hide()
+    // The listener stopped without a recording to send: nothing was said,
+    // zmw_homeboard said the phrase wasn't, or the microphone closed; or,
+    // with error, zmw_homeboard couldn't check it, which is shown
+    fun stopped(error: String? = null, now: Long = 0) {
+        if (shown?.phase != Phase.LISTENING && shown?.phase != Phase.CHECKING) return
+        if (error == null) {
+            hide()
+        } else {
+            show(Shown(Phase.FAILED, error, Failure.UNAVAILABLE), null, now + FAILED_MILLIS)
+        }
     }
 
     fun sent(id: Long, now: Long) = show(Shown(Phase.WAITING), id, now + ANSWER_MILLIS)
@@ -109,6 +122,9 @@ class VoiceSession {
         // The longest recording (8s) and then some, in case the listener
         // never says it is over, as when its process dies
         const val LISTENING_MILLIS = 12_000L
+        // The listener gives up on the verdict after 4s; this is in case it
+        // never says so
+        const val CHECKING_MILLIS = 6_000L
         // For the transcription, or the result: Whisper on the house's CPU
         // takes a second or two for a few seconds of speech
         const val ANSWER_MILLIS = 15_000L

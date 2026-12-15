@@ -3,6 +3,15 @@
 <PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto">
 
+    <!-- Shown while the MQTT broker sets some of these (MANAGED.md) -->
+    <Preference
+        app:key="config_managed_note"
+        app:isPreferenceVisible="false"
+        app:persistent="false"
+        app:selectable="false"
+        app:summary="@string/config_managed_note_summary"
+        app:title="@string/config_managed_note_title" />
+
     <PreferenceCategory app:title="@string/settings_category_server">
         <EditTextPreference
             app:key="server_url"

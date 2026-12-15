@@ -10,12 +10,16 @@ import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import androidx.preference.EditTextPreference
+import androidx.preference.Preference
+import androidx.preference.PreferenceCategory
 import androidx.preference.PreferenceFragmentCompat
 import androidx.preference.SwitchPreferenceCompat
 import androidx.viewpager2.adapter.FragmentStateAdapter
 import androidx.viewpager2.widget.ViewPager2
 import com.google.android.material.tabs.TabLayout
 import com.google.android.material.tabs.TabLayoutMediator
+import com.nicobrailo.astrodock.config.ConfigKeys
+import com.nicobrailo.astrodock.config.ManagedConfig
 import com.nicobrailo.astrodock.weather.PlaceCache
 import com.nicobrailo.astrodock.weather.WeatherClient
 import com.nicobrailo.astrodock.weather.WeatherException
@@ -65,6 +69,13 @@ class SettingsActivity : AppCompatActivity() {
     // Edits the settings in Settings.kt. SlideshowActivity picks up changes when
     // it comes back to the foreground.
     class SlideshowSettingsFragment : PreferenceFragmentCompat() {
+        private companion object {
+            // res/xml/preferences.xml
+            const val KEY_MANAGED_NOTE = "config_managed_note"
+            // NightHoursPreference, which stores two settings under other keys
+            const val NIGHT_HOURS = "night_hours"
+        }
+
         override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
             setPreferencesFromResource(R.xml.preferences, rootKey)
 
@@ -105,6 +116,7 @@ class SettingsActivity : AppCompatActivity() {
         // system's dialog, and both bring this tab back.
         override fun onResume() {
             super.onResume()
+            showManaged()
             findPreference<SwitchPreferenceCompat>(Settings.KEY_NIGHT_SCREEN_OFF)?.apply {
                 val allowed = ScreenControl.canTurnScreenOff(requireContext())
                 isEnabled = allowed
@@ -118,6 +130,21 @@ class SettingsActivity : AppCompatActivity() {
                         setSpan(ForegroundColorSpan(red), 0, length, 0)
                     }
                 }
+            }
+        }
+
+        // What the MQTT broker sets isn't shown, since it can't be changed
+        // here (MANAGED.md), and nor is a category left with nothing in it
+        private fun showManaged() {
+            val managed = ManagedConfig.managedPrefs(requireContext())
+            findPreference<Preference>(KEY_MANAGED_NOTE)?.isVisible = managed.isNotEmpty()
+            for (key in ConfigKeys.ALL.map { it.pref } + NIGHT_HOURS) {
+                findPreference<Preference>(key)?.isVisible = key !in managed
+            }
+            val screen = preferenceScreen
+            for (i in 0 until screen.preferenceCount) {
+                val category = screen.getPreference(i) as? PreferenceCategory ?: continue
+                category.isVisible = (0 until category.preferenceCount).any { category.getPreference(it).isVisible }
             }
         }
 

@@ -22,6 +22,7 @@ import com.nicobrailo.astrodock.call.CallPeer
 import com.nicobrailo.astrodock.call.CallRouter
 import com.nicobrailo.astrodock.call.CallSettings
 import com.nicobrailo.astrodock.call.Calls
+import com.nicobrailo.astrodock.config.ManagedConfig
 import com.nicobrailo.astrodock.mqtt.StateReporter
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -32,6 +33,7 @@ import kotlinx.coroutines.launch
 // connection that knows the other devices; the call itself is CallActivity,
 // in a process of its own.
 class CallsActivity : AppCompatActivity() {
+    private lateinit var managed: TextView
     private lateinit var enabled: SwitchMaterial
     private lateinit var permission: View
     private lateinit var autoAnswer: SwitchMaterial
@@ -51,6 +53,7 @@ class CallsActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_calls)
         title = getString(R.string.calls_title)
+        managed = findViewById(R.id.managed)
         enabled = findViewById(R.id.enabled)
         permission = findViewById(R.id.permission)
         autoAnswer = findViewById(R.id.auto_answer)
@@ -113,6 +116,14 @@ class CallsActivity : AppCompatActivity() {
         showDelay(settings)
         allowed.text = prefs().getString(CallSettings.KEY_ALLOWED, null)?.takeIf { it.isNotBlank() }
             ?: getString(R.string.calls_allowed_anyone)
+        // What the MQTT broker sets isn't shown, since it can't be changed
+        // here (MANAGED.md); the devices to call still are
+        val fromBroker = CallSettings.KEY_ENABLED in ManagedConfig.managedPrefs(this)
+        val settingsVisibility = if (fromBroker) View.GONE else View.VISIBLE
+        managed.visibility = if (fromBroker) View.VISIBLE else View.GONE
+        for (id in listOf(R.id.enabled_settings, R.id.answer_settings, R.id.settings_divider)) {
+            findViewById<View>(id).visibility = settingsVisibility
+        }
         shown = null
         showPeers()
     }

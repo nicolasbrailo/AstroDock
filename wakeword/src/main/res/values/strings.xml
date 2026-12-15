@@ -2,6 +2,8 @@
     <string name="wakeword_title">Wake Word</string>
     <string name="notification_channel">Listener</string>
 
+    <string name="pref_verify_title">Check the wake word with the server</string>
+    <string name="pref_verify_summary">The screen darkens while zmw_homeboard checks the phrase was really said, and the chime only plays once it says so. Off: chime at once, as before; for when zmw_homeboard doesn\'t answer.</string>
     <string name="pref_enabled_title">Listen for \"Hey Jarvis\" in the background</string>
     <string name="pref_enabled_summary">Only while the camera sees somebody and AstroDock\'s pictures are on screen. Chimes when it hears it.</string>
     <string name="pref_live_title">While this screen is open it listens, whatever AstroDock says</string>
@@ -32,6 +34,9 @@
     <string name="status_listening">Listening for \"Hey Jarvis\"</string>
     <string name="status_not_listening">Not listening: %1$s</string>
     <string name="status_never_heard">Not heard yet</string>
+    <string name="verdict_accepted">Confirmed by the server, which heard \"%1$s\"\n</string>
+    <string name="verdict_rejected">Turned down by the server, which heard \"%1$s\"\n</string>
+    <string name="verdict_error">Dropped: the server couldn\'t check it (%1$s)\n</string>
     <string name="status_last_heard">Last heard at %1$s (score %2$.2f)</string>
 
     <string name="refusal_disabled">turned off</string>
@@ -45,4 +50,6 @@
 
     <string name="problem_model">Can\'t load the models: %1$s</string>
     <string name="problem_microphone">Can\'t open the microphone (another app may be using it): %1$s</string>
+    <string name="wakeword_managed_note_title">Managed by the MQTT broker</string>
+    <string name="wakeword_managed_note_summary">Some settings come from zmw_astrodock_config, and aren\'t shown here. To set them on this device, turn off \"Config managed by the MQTT broker\" in AstroDock\'s MQTT settings.</string>
 </resources>

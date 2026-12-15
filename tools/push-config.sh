@@ -50,12 +50,13 @@ Usage: tools/push-config.sh [OPTION]...
   Where the device reports its state (see mqtt/MqttSettings.kt). The rest of
   the MQTT settings are only on the device's screen:
 
-  --mqtt-enabled BOOL      Report to the broker at all: true or false
   --mqtt-host HOST         Broker's address, e.g. 192.168.1.10
   --mqtt-port PORT         Broker's port (default 1883)
   --mqtt-audio-announce BOOL
                            Play the sound files announce_audio sends: true or
                            false (default true)
+  --config-managed BOOL    Take the settings from the broker's <prefix>config
+                           (MANAGED.md): true or false (default false)
 
   Calls between Portals (see CALLING.md):
 
@@ -128,10 +129,10 @@ while [[ $# -gt 0 ]]; do
     --weather-place) set_pref weather_place "$2"; shift 2 ;;
     --weather-relay) set_pref weather_relay_url "$2"; shift 2 ;;
     --weather-fallback) boolean "$2" "$1"; set_pref weather_relay_fallback "$2" bool; shift 2 ;;
-    --mqtt-enabled) boolean "$2" "$1"; set_pref mqtt_enabled "$2" bool; shift 2 ;;
     --mqtt-host) set_pref mqtt_host "$2"; shift 2 ;;
     --mqtt-port) number "$2" "$1" 1 65535; set_pref mqtt_port "$2"; shift 2 ;;
     --mqtt-audio-announce) boolean "$2" "$1"; set_pref mqtt_audio_announcements "$2" bool; shift 2 ;;
+    --config-managed) boolean "$2" "$1"; set_pref config_managed "$2" bool; shift 2 ;;
     --calls-enabled)
       boolean "$2" "$1"; set_pref calls_enabled "$2" bool; calls=$2; shift 2 ;;
     --calls-allowed) set_pref calls_allowed "$2"; shift 2 ;;

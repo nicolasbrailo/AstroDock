@@ -35,6 +35,16 @@ object ListenerStatus {
         private set
     var lastHeardScore: Float? = null
         private set
+    // What zmw_homeboard said of it: null while there's no verdict (none
+    // asked for, or not in yet), else whether it heard the phrase, and what
+    // it heard, or why it couldn't check (an error code, no_answer for no
+    // verdict in time)
+    var lastVerdict: Boolean? = null
+        private set
+    var lastVerdictHeard: String? = null
+        private set
+    var lastVerdictError: String? = null
+        private set
     // The last recording after the wake word: how long, why it ended
     // (Utterance.End, in lower case) and when
     var lastRecordingMillis: Long? = null
@@ -85,6 +95,16 @@ object ListenerStatus {
     fun heard(score: Float) {
         lastHeardAt = System.currentTimeMillis()
         lastHeardScore = score
+        lastVerdict = null
+        lastVerdictHeard = null
+        lastVerdictError = null
+        changed()
+    }
+
+    fun verdict(accepted: Boolean, heard: String?, error: String?) {
+        lastVerdict = accepted
+        lastVerdictHeard = heard
+        lastVerdictError = error
         changed()
     }
 

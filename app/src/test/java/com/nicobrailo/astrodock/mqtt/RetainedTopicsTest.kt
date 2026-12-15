@@ -26,6 +26,13 @@ class RetainedTopicsTest {
     }
 
     @Test
+    fun neverClearsTheConfigTheBrokerKeepsForUs() {
+        // zmw_astrodock_config's, not ours (MANAGED.md)
+        val found = setOf("portaloft/config", "portaloft/state/bridge")
+        assertEquals(setOf("portaloft/state/bridge"), RetainedTopics.toClear(found, "portaloft/"))
+    }
+
+    @Test
     fun leavesOtherDevicesUnderTheSamePrefixAlone() {
         val found = setOf("home/state/occupancy", "home/kitchen/availability", "home/doctor")
         assertEquals(setOf("home/state/occupancy"), RetainedTopics.toClear(found, "home/"))

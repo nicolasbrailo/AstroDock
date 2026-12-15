@@ -41,6 +41,13 @@
             android:foregroundServiceType="microphone"
             android:process=":wakeword" />
 
+        <!-- The settings the MQTT broker sets, written here since this
+             process caches the file (ConfigReceiver) -->
+        <receiver
+            android:name=".ConfigReceiver"
+            android:exported="false"
+            android:process=":wakeword" />
+
         <receiver
             android:name=".StartReceiver"
             android:exported="false"

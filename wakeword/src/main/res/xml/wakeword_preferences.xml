@@ -3,11 +3,28 @@
 <PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto">
 
+    <!-- Shown while the MQTT broker sets some of these, which are then
+         hidden (AstroDock's MANAGED.md) -->
+    <Preference
+        android:key="managed_note"
+        android:selectable="false"
+        android:summary="@string/wakeword_managed_note_summary"
+        android:title="@string/wakeword_managed_note_title"
+        app:iconSpaceReserved="false"
+        app:isPreferenceVisible="false" />
+
     <SwitchPreferenceCompat
         android:defaultValue="false"
         android:key="enabled"
         android:summary="@string/pref_enabled_summary"
         android:title="@string/pref_enabled_title"
+        app:iconSpaceReserved="false" />
+
+    <SwitchPreferenceCompat
+        android:defaultValue="true"
+        android:key="verify"
+        android:summary="@string/pref_verify_summary"
+        android:title="@string/pref_verify_title"
         app:iconSpaceReserved="false" />
 
     <Preference

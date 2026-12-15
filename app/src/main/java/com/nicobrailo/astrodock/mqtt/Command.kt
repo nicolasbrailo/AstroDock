@@ -34,6 +34,9 @@ sealed interface Command {
     data class AnnounceAudio(val uri: String, val message: String?, val volumePercent: Int) : Command
     // The whole filter, so whatever the payload leaves out is cleared
     data class SetAlbumFilter(val filter: AlbumFilter) : Command
+    // The MQTT broker changed the settings (config/ManagedConfig.kt), for the
+    // slideshow on screen to read them again. Not from a topic of its own.
+    object SettingsChanged : Command
     // A message from another device about a call. Every one has the call's
     // id; an offer also has who is calling (`from`, their prefix), when
     // (`sentAt`, seconds) and `sdp`, an answer has `sdp`, and a rejection
@@ -50,6 +53,10 @@ sealed interface Command {
     data class VoiceTranscription(val id: Long, val text: String) : Command
     // What came of request id, to show
     data class VoiceResult(val id: Long, val message: String) : Command
+    // Whether request id's trigger was the wake word, which the listener
+    // waits for before it chimes, and what zmw_homeboard heard in it; or,
+    // with error (its code, eg stt_timeout), that it couldn't check
+    data class WakewordVerdict(val id: Long, val accept: Boolean, val heard: String?, val error: String?) : Command
     data class CallSignal(
         val verb: CallVerb,
         val callId: String,
@@ -80,6 +87,7 @@ enum class CommandKind {
     VOICE_PROCESSING,
     VOICE_TRANSCRIPTION,
     VOICE_RESULT,
+    VOICE_WAKEWORD,
 }
 
 object Commands {
@@ -106,6 +114,7 @@ object Commands {
             "cmd/voice/processing" -> CommandKind.VOICE_PROCESSING
             "cmd/voice/transcription" -> CommandKind.VOICE_TRANSCRIPTION
             "cmd/voice/result" -> CommandKind.VOICE_RESULT
+            "cmd/voice/wakeword" -> CommandKind.VOICE_WAKEWORD
             else -> null
         }
     }

@@ -739,6 +739,7 @@ class SlideshowController(
             }
             is Command.TransitionSeconds -> setTransitionSeconds(command.seconds)
             is Command.SetAlbumFilter -> setAlbumFilter(command.filter)
+            Command.SettingsChanged -> settingsChanged()
             is Command.Announce, is Command.EndAnnouncement -> showAnnouncement()
             else -> Unit // Screen commands: the reporter deals with those
         }
@@ -779,6 +780,36 @@ class SlideshowController(
         Log.i(TAG, "Album filter: $filter")
     }
 
+    // The MQTT broker changed the settings (config/ManagedConfig.kt): what
+    // start() would pick up, picked up now. The night rule and its lines read
+    // the settings on every check, so they need nothing.
+    private fun settingsChanged() {
+        if (state.reloadSettings(context)) {
+            pageAnimator?.cancel()
+            for (slot in listOf(prev, cur, next)) bind(slot, null)
+            setOffset(0f)
+            reporter.setError(ERROR_IMMICH, null)
+            if (state.isConfigured) {
+                showStatus(context.getString(R.string.slideshow_loading))
+            } else {
+                showStatus(context.getString(R.string.slideshow_not_configured))
+                reporter.setError(ERROR_IMMICH, context.getString(R.string.slideshow_not_configured))
+            }
+        }
+        showShortcuts(emptyList())
+        if (state.settings?.showShortcuts != false) {
+            launcherModel.start()
+            loadShortcuts()
+        }
+        if (screenOn) {
+            startWeather()
+            if (state.isConfigured) syncPictures() else bindFromState()
+            restartTimer()
+        }
+        reporter.refresh()
+        Log.i(TAG, "Settings changed by the broker")
+    }
+
     // Darkens the pictures and says where the request is, after a white flash
     // when the wake word was just heard, so it is noticed from across the room
     private fun showVoice(shown: VoiceSession.Shown?, flash: Boolean) {
@@ -788,7 +819,8 @@ class SlideshowController(
             listeningText.text = voiceText(shown)
             // What was said, or answered, can be a sentence
             listeningText.textSize = when (shown.phase) {
-                VoiceSession.Phase.LISTENING, VoiceSession.Phase.WAITING, VoiceSession.Phase.TRANSCRIBING -> VOICE_TEXT_SP
+                VoiceSession.Phase.CHECKING, VoiceSession.Phase.LISTENING, VoiceSession.Phase.WAITING,
+                VoiceSession.Phase.TRANSCRIBING -> VOICE_TEXT_SP
                 else -> VOICE_SENTENCE_SP
             }
         }
@@ -805,7 +837,9 @@ class SlideshowController(
             listeningFlash.visibility = View.GONE
         }
         if (on) {
-            listening.alpha = if (flash) 0f else 1f
+            // Already dark while zmw_homeboard checked the phrase: the flash
+            // goes over it, rather than it going and coming back
+            listening.alpha = if (flash && listening.visibility != View.VISIBLE) 0f else 1f
             listening.visibility = View.VISIBLE
             listening.animate().alpha(1f).setDuration(FLASH_MILLIS)
         } else if (listening.visibility == View.VISIBLE && started) {
@@ -817,18 +851,20 @@ class SlideshowController(
     }
 
     private fun voiceText(shown: VoiceSession.Shown): String = when (shown.phase) {
+        // Dark only: no chime yet either, since it may not be the wake word
+        VoiceSession.Phase.CHECKING -> ""
         VoiceSession.Phase.LISTENING -> context.getString(R.string.listening)
         VoiceSession.Phase.WAITING -> context.getString(R.string.voice_waiting)
         VoiceSession.Phase.TRANSCRIBING -> context.getString(R.string.voice_transcribing)
         VoiceSession.Phase.HEARD -> context.getString(R.string.voice_heard, shown.text)
         VoiceSession.Phase.ANSWERED -> shown.text.orEmpty()
-        VoiceSession.Phase.FAILED -> context.getString(
-            when (shown.failure) {
-                VoiceSession.Failure.NOT_SENT -> R.string.voice_not_sent
-                VoiceSession.Failure.NOTHING_UNDERSTOOD -> R.string.voice_nothing_understood
-                else -> R.string.voice_no_answer
-            }
-        )
+        VoiceSession.Phase.FAILED -> when (shown.failure) {
+            VoiceSession.Failure.NOT_SENT -> context.getString(R.string.voice_not_sent)
+            VoiceSession.Failure.NOTHING_UNDERSTOOD -> context.getString(R.string.voice_nothing_understood)
+            // The code, which says which part of the house is down
+            VoiceSession.Failure.UNAVAILABLE -> context.getString(R.string.voice_unavailable, shown.text.orEmpty())
+            else -> context.getString(R.string.voice_no_answer)
+        }
     }
 
     // Shows the reporter's announcement, which it keeps while no slideshow is

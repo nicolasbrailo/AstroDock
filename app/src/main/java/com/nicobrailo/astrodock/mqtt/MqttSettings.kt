@@ -16,7 +16,6 @@ import java.util.UUID
 // running astrodock looks like another homeboard device on the broker, under
 // its own topic prefix.
 data class MqttSettings(
-    val enabled: Boolean,
     val host: String,
     val port: Int,
     val clientId: String,
@@ -24,13 +23,14 @@ data class MqttSettings(
     val password: String,
     val topicPrefix: String,
 ) {
-    val isConfigured: Boolean get() = enabled && host.isNotBlank()
+    // There is no switch: the other devices and zmw_homeboard rely on every
+    // device that has a broker reporting to it
+    val isConfigured: Boolean get() = host.isNotBlank()
 
     // Which broker, for telling whether an old prefix was on this one
     val broker: String get() = "$host:$port"
 
     companion object {
-        const val KEY_ENABLED = "mqtt_enabled"
         const val KEY_HOST = "mqtt_host"
         const val KEY_PORT = "mqtt_port"
         const val KEY_CLIENT_ID = "mqtt_client_id"
@@ -58,7 +58,6 @@ data class MqttSettings(
                 ?: DEFAULT_PORT
             val clientId = prefs.getString(KEY_CLIENT_ID, null)?.trim().orEmpty()
             return MqttSettings(
-                enabled = prefs.getBoolean(KEY_ENABLED, false),
                 host = prefs.getString(KEY_HOST, null)?.trim().orEmpty(),
                 port = port,
                 clientId = clientId.ifBlank { defaultClientId(context) },

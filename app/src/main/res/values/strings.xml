@@ -7,6 +7,7 @@
     <string name="voice_heard">“%1$s”</string>
     <string name="voice_not_sent">Can\'t reach the assistant</string>
     <string name="voice_no_answer">No answer from the assistant</string>
+    <string name="voice_unavailable">Voice commands are unavailable\n(%1$s)</string>
     <string name="voice_nothing_understood">Sorry, I didn\'t catch that</string>
 
     <string name="settings_title">Settings</string>
@@ -189,8 +190,6 @@
 
     <string name="settings_tab_mqtt">MQTT</string>
     <string name="mqtt_category_broker">Broker</string>
-    <string name="mqtt_enabled">Publish state to MQTT</string>
-    <string name="mqtt_enabled_summary">Reports what this device is doing: whether someone is around, whether the slideshow is running, and which picture is on screen.</string>
     <string name="mqtt_host">Broker address</string>
     <string name="mqtt_host_hint">Host name or IP of the MQTT broker, e.g. 10.0.0.10</string>
     <string name="mqtt_port">Port</string>
@@ -204,6 +203,17 @@
     <string name="mqtt_client_id_hint">How this device identifies itself to the broker. Empty means this device\'s Bluetooth name.</string>
     <string name="mqtt_topics">Published topics</string>
     <string name="mqtt_category_commands">Commands</string>
+    <string name="mqtt_category_config">Remote configuration</string>
+    <string name="config_managed_title">Config managed by the MQTT broker</string>
+    <string name="config_managed_summary">Take the settings from zmw_astrodock_config, on the broker above. The ones it sets can\'t be changed on this device.</string>
+    <string name="config_status_title">Remote config</string>
+    <string name="config_status_off">Not managed: every setting is set on this device</string>
+    <string name="config_status_waiting">Nothing from the broker yet</string>
+    <string name="config_status_applied">Config %1$s, applied %2$s. Sets: %3$s</string>
+    <string name="config_status_none">nothing</string>
+    <string name="config_status_problem">Problem: %s</string>
+    <string name="config_managed_note_title">Managed by the MQTT broker</string>
+    <string name="config_managed_note_summary">Some settings come from zmw_astrodock_config, and aren\'t shown here. To set them on this device, turn off \"Config managed by the MQTT broker\" in the MQTT tab.</string>
     <string name="mqtt_audio_announcements">Play audio announcements</string>
     <string name="mqtt_audio_announcements_summary">Plays the sound files the broker sends with announce_audio. When off, they are ignored.</string>
 

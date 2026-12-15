@@ -8,8 +8,10 @@ import android.os.Looper
 import android.text.format.DateFormat
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.preference.ListPreference
 import androidx.preference.Preference
 import androidx.preference.PreferenceFragmentCompat
+import androidx.preference.SeekBarPreference
 import androidx.preference.SwitchPreferenceCompat
 import java.io.File
 import java.util.Date
@@ -32,6 +34,7 @@ class WakewordActivity : AppCompatActivity() {
 }
 
 class WakewordFragment : PreferenceFragmentCompat() {
+
     private var chime: Chime? = null
     private var player: MediaPlayer? = null
     private val main = Handler(Looper.getMainLooper())
@@ -57,7 +60,7 @@ class WakewordFragment : PreferenceFragmentCompat() {
             applyAfterSaving()
             true
         }
-        for (key in listOf(WakewordSettings.KEY_SOURCE, WakewordSettings.KEY_THRESHOLD)) {
+        for (key in listOf(WakewordSettings.KEY_SOURCE, WakewordSettings.KEY_THRESHOLD, WakewordSettings.KEY_VERIFY)) {
             findPreference<Preference>(key)?.setOnPreferenceChangeListener { _, _ ->
                 applyAfterSaving()
                 true
@@ -91,7 +94,29 @@ class WakewordFragment : PreferenceFragmentCompat() {
         ListenerStatus.addListener(refresh)
         ListenerStatus.onScreen = true
         WakewordSettings.apply(requireContext())
+        showManaged()
         showStatus()
+    }
+
+    // The settings the MQTT broker sets aren't shown, since they can't be
+    // changed here (MANAGED.md). They may have been set while this was open,
+    // which the preferences on screen wouldn't know, so they are read again
+    // for when they are shown again.
+    private fun showManaged() {
+        val context = context ?: return
+        val managed = WakewordSettings.managedKeys(context)
+        val prefs = preferenceManager.sharedPreferences ?: return
+        findPreference<SwitchPreferenceCompat>(WakewordSettings.KEY_ENABLED)?.isChecked =
+            WakewordSettings.enabled(context)
+        findPreference<SwitchPreferenceCompat>(WakewordSettings.KEY_VERIFY)?.isChecked =
+            WakewordSettings.verify(context)
+        findPreference<SeekBarPreference>(WakewordSettings.KEY_THRESHOLD)?.value =
+            WakewordSettings.threshold(context)
+        prefs.getString(WakewordSettings.KEY_SOURCE, null)?.let {
+            findPreference<ListPreference>(WakewordSettings.KEY_SOURCE)?.value = it
+        }
+        findPreference<Preference>(KEY_MANAGED_NOTE)?.isVisible = managed.isNotEmpty()
+        for (key in MANAGEABLE) findPreference<Preference>(key)?.isVisible = key !in managed
     }
 
     override fun onPause() {
@@ -168,7 +193,14 @@ class WakewordFragment : PreferenceFragmentCompat() {
 
         val heardAt = status.lastHeardAt
         val heard = findPreference<Preference>(KEY_HEARD)
-        heard?.summary = when {
+        val error = status.lastVerdictError
+        val verdict = when {
+            status.lastVerdict == null -> ""
+            error != null -> getString(R.string.verdict_error, error)
+            status.lastVerdict == true -> getString(R.string.verdict_accepted, status.lastVerdictHeard.orEmpty())
+            else -> getString(R.string.verdict_rejected, status.lastVerdictHeard.orEmpty())
+        }
+        heard?.summary = verdict + when {
             heardAt == null -> getString(R.string.status_never_heard)
             System.currentTimeMillis() - heardAt < HEARD_SHOWN_MILLIS -> {
                 main.removeCallbacks(refreshLater)
@@ -183,6 +215,12 @@ class WakewordFragment : PreferenceFragmentCompat() {
     }
 
     private companion object {
+        // The settings the MQTT broker can set (AstroDock's ConfigKeys)
+        val MANAGEABLE = listOf(
+            WakewordSettings.KEY_ENABLED, WakewordSettings.KEY_VERIFY,
+            WakewordSettings.KEY_THRESHOLD, WakewordSettings.KEY_SOURCE,
+        )
+        const val KEY_MANAGED_NOTE = "managed_note"
         const val KEY_STATUS = "status"
         const val KEY_LEVEL = "level"
         const val KEY_SCORE = "score"

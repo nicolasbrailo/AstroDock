@@ -24,7 +24,8 @@ it up to date when the design changes.
   `--album-exclude`, `--album-from-year`, `--album-to-year`, the weather's
   `--weather`, `--weather-place`, `--weather-relay` and `--weather-fallback`,
   and the broker's
-  `--mqtt-enabled`, `--mqtt-host`, `--mqtt-port` and `--mqtt-audio-announce`,
+  `--mqtt-host`, `--mqtt-port`, `--mqtt-audio-announce` and
+  `--config-managed`,
   and the calls' `--calls-enabled`, which also grants or revokes the camera
   and the microphone, `--calls-allowed`, `--calls-auto-answer` and
   `--calls-auto-answer-seconds`;
@@ -298,13 +299,18 @@ All sources are in `app/src/main/java/com/nicobrailo/astrodock/`.
   The wake word goes to zmw_homeboard as two events, QoS 1 and not
   retained, tied together by an id the listener makes as it hears the
   phrase (a number, one more for each wake word, kept in `wakeword.xml` so
-  it carries on counting after a restart, `WakewordSettings.nextRecordingId`): `<prefix>on_wakeword/triggered` (`{"id","ts"}`, which nothing uses
-  yet) as it is heard, and `<prefix>on_wakeword/recording`
+  it carries on counting after a restart, `WakewordSettings.nextRecordingId`): `<prefix>on_wakeword/triggered` as it is heard
+  (`sendWakewordTriggered`: `{"id", "ts", "format": "wav", "sample_rate",
+  "ww_score", "ww_trigger_audio_b64"}`, the trigger as below), for
+  zmw_homeboard to check the phrase was really said: it transcribes the
+  trigger and answers `cmd/voice/wakeword` (`{"id","accept","heard"}`), which
+  `Voice.verdict` passes on to the listener (`ACTION_VERDICT`), and which the
+  chime waits for (see `wakeword/` below); and `<prefix>on_wakeword/recording`
   (`sendUtterance`: `{"id", "ts", "format": "wav", "sample_rate",
   "duration_ms", "end", "audio_b64", "ww_trigger_audio_b64", "ww_score"}`,
   base64 because zmw's services drop anything that isn't JSON, 8s at most so
   under 350 KB, plus 85 KB for the trigger) with what was said after it,
-  unless nothing was. `ww_trigger_audio_b64` is the 2s before the phrase was
+  unless nothing was or the verdict was no. `ww_trigger_audio_b64` is the 2s before the phrase was
   heard, as a WAV of the same format, and `ww_score` the score it was heard
   at: the recording only starts after the phrase, so without them a false
   alarm can't be told from a real one (measured 2026-11-28/29: most
@@ -394,8 +400,10 @@ All sources are in `app/src/main/java/com/nicobrailo/astrodock/`.
   cover, `button` for that button or `stop` for the slideshow going away,
   `shown_in`, `at`), which tells a cover
   dropped while the rule still applied from a rule that stopped applying;
-  `errors` (`[{source, message}]`, `immich`, `weather` and `presence`,
-  cleared once they work again); `battery` (level, status, plugged, health, technology,
+  `config` (what the broker set and what of it couldn't be used, see
+  `MANAGED.md`);
+  `errors` (`[{source, message}]`, `immich`, `weather`, `presence` and
+  `config`, cleared once they work again); `battery` (level, status, plugged, health, technology,
   temperature and voltage; `null` on a Portal without one); `wifi_rssi`;
   `light_lux`; and `app` (version, and `started_at` and `device_booted_at` as
   timestamps, so uptime doesn't change the record).
@@ -411,7 +419,9 @@ All sources are in `app/src/main/java/com/nicobrailo/astrodock/`.
   a touch's grace running out), so each publish works out when the next of
   those is due and looks again then. The night rule itself is
   `SlideshowState.nightRuleApplies`, shared with the slideshow, since the
-  report has to know with nothing on screen. The topic prefix and the client id default
+  report has to know with nothing on screen. There is no switch for
+  any of it: a device with a broker host reports to it, which the other
+  devices and zmw_homeboard rely on, and a blank host means no MQTT. The topic prefix and the client id default
   to the name the device was given at setup, sanitised for topics (e.g.
   `portaloft-portal/`): "astrodock" is the software, the unit is the Portal.
   The Portal's setup keeps that name only as the Bluetooth name (the secure
@@ -459,6 +469,26 @@ All sources are in `app/src/main/java/com/nicobrailo/astrodock/`.
   `StateRequestReceiver` answers with the record as it is now. Both need the
   signature permission `com.nicobrailo.astrodock.permission.STATE`, since
   whether somebody is in the room is nobody else's business.
+- `config/`: settings set by the MQTT broker, which `MANAGED.md` describes
+  in full (keep it up to date). zmw_astrodock_config publishes a document,
+  retained, to `<prefix>config`, and while the MQTT tab's "Config managed by
+  the MQTT broker" (`config_managed`) is on, `ManagedConfig` writes it into
+  the same preferences the settings screens write, so nothing that reads a
+  setting changed. `ConfigKeys` is the list of what can be set: section and
+  name in the document, preference key, type and range; the broker
+  connection and the alarms are not in it. `ConfigCheck` (pure, unit tested)
+  checks a document against it: a section left out isn't managed, a key left
+  out keeps the device's value (`missing`), a key not known is ignored
+  (`unknown`), a bad value isn't applied (`invalid`), and all of it is
+  reported in the `state` record's `config`. The payload's hash is kept, so
+  the copy each reconnect brings changes nothing; `StateReporter` applies a
+  new one at once (`configApplied`: the slideshow on screen gets
+  `Command.SettingsChanged`), and `applySettings()` is where turning the
+  switch on or off takes effect. The wake word's settings go to wakeword's
+  `ConfigReceiver`, in `:wakeword`, which writes its own file, since that
+  process caches it. Managed settings are hidden on the device's screens, with
+  a note saying so (`ManagedConfig.managedPrefs`, and
+  `WakewordSettings.managedKeys`).
 - `SystemSettingsFragment.kt`: the System tab. At the top, a list of what is
   missing and what doesn't work without it (each `Item`'s `missing`), then a
   note to run `tools/setup-device.sh`, which grants all of it; "Everything is
@@ -628,10 +658,14 @@ All sources are in `app/src/main/java/com/nicobrailo/astrodock/`.
   or open its link. `tools/push-config.sh` doesn't handle alarms.
 - `voice/`: a request from the wake word to its answer, as the slideshow
   shows it over the pictures. `VoiceSession` (pure, unit tested) is its
-  stages: listening ("I'm listening…", after a white flash), waiting ("…")
+  stages: checking (dark, no words, while zmw_homeboard checks the phrase
+  was really said, with a 6s backstop), listening ("I'm listening…", after a
+  white flash, over the dark if it was checking), waiting ("…")
   once the recording is sent, transcribing ("Transcribing…", once
   zmw_homeboard says it has it, which starts the 15s wait again), heard (what zmw_speech_to_text understood, in
-  quotes), answered (the result) and failed ("Can't reach the assistant"
+  quotes), answered (the result) and failed ("Voice commands are
+  unavailable" with the code when the wake word couldn't be checked,
+  "Can't reach the assistant"
   with no broker connection, "No answer from the assistant" after 15s
   without a reply, "Sorry, I didn't catch that" for an empty transcription).
   Each has a deadline after which the overlay goes; a transcription with no
@@ -827,7 +861,34 @@ are in `wakeword/src/main/java/com/nicobrailo/astrodock/wakeword/`:
   tested), tells AstroDock it is listening (`ACTION_LISTENING`, with the
   recording's id, which flashes the screen and shows "I'm listening…") and
   records what follows
-  (`Utterance`). The recording is saved as `last_recording.wav` for the
+  (`Utterance`). With "Check the wake word with the server" on (the
+  default, `WakewordSettings.verify`), it doesn't chime yet: openWakeWord's
+  pretrained phrases fire on TV and conversation several times a day (hey
+  rhasspy and hey jarvis alike, measured 2026-11-28 to 12-02: most false
+  alarms hang on one syllable of ordinary speech, and score as high as real
+  ones, up to 0.98), while Canary on bati.casa heard "jarvis" in 6 of 6 real
+  triggers and 0 of 14 false ones, in about 0.2s. So the trigger, saved as
+  the phrase is heard, goes to AstroDock with `ACTION_LISTENING` (verifying
+  true, with the trigger and score), which sends it on with
+  `on_wakeword/triggered` and darkens the screen; the recording carries on
+  meanwhile, so a command said in the same breath isn't lost. On
+  zmw_homeboard's yes (`ACTION_VERDICT`) it chimes, and tells AstroDock it
+  is listening again (verifying false), which flashes and shows "I'm
+  listening…"; `Utterance.chimeStarted` moves the chime's ignored chunks to
+  then. On a no, it drops the recording and the trigger and says it
+  stopped, which takes the dark down, with nothing played. The verdict may
+  also be an error (`{"accept":false,"error":"stt_timeout"}`, zmw_homeboard's
+  codes: `no_audio`, `save_failed`, `stt_unavailable`, `stt_timeout`,
+  `stt_failed`), which it couldn't check: that drops it too, and the code
+  goes with the stop (`EXTRA_ERROR`), for the overlay to say "Voice
+  commands are unavailable (stt_timeout)" for 4s. No verdict in 4s
+  (`VERDICT_MILLIS`: about 0.3s is usual, but zmw_homeboard gives speech to
+  text 3s before it says `stt_timeout`, which should arrive to be shown) is
+  the error `no_answer`. A recording
+  that ends before the verdict waits for it. The Wake Word screen says what
+  the server made of the last one (`ListenerStatus.verdict`). Off, it chimes
+  at once, as before: for when zmw_homeboard doesn't answer, since every
+  wake word would be dropped otherwise. The recording is saved as `last_recording.wav` for the
   Wake Word screen to play, and, unless nothing was said, as
   `utterances/<id>.wav`, both in `filesDir`, the second handed to the main
   process with `ACTION_UTTERANCE` (see `voice/` above) to send on and delete,
@@ -912,6 +973,11 @@ are in `wakeword/src/main/java/com/nicobrailo/astrodock/wakeword/`:
   be written yet). Its resources share the app's namespace once merged, so
   they are named `wakeword_*` or `ic_wakeword*`: an `xml/preferences.xml` of
   its own was replaced by the Slideshow tab's.
+- `ConfigReceiver.kt`: the wake word settings the MQTT broker sets
+  (`MANAGED.md`), sent by AstroDock's main process and written here, since
+  this process caches `wakeword.xml` and would save its copy back over a
+  write from outside. It also stores which keys are managed, which the Wake
+  Word screen hides.
 - `build.gradle.kts` downloads the three models from openWakeWord's v0.5.1
   release and Silero's from its v6.2.3 tag once into Gradle's cache, checks
   their sha256, and puts them in the assets. The phrase model
@@ -1080,7 +1146,8 @@ slideshow, since whatever is on screen may come from an album that is now
 filtered out. Under "Weather": whether to show it at all and the
 place to show it for: a town or city, with a comma and the region or country
 if several share the name, or "latitude, longitude". Empty hides the panel.
-Changing any of it leaves the pictures alone. Under "Screen": an opt-in "turn
+Changing any of it leaves the pictures alone. Any of these can instead be set
+by the MQTT broker (`MANAGED.md`), which hides them here. Under "Screen": an opt-in "turn
 the screen off at night" with its hours, a slider with two knobs (default
 00:00 to 06:00, off), and "Show night-time mode diagnostics" (default on),
 which shows or hides both night lines over the slideshow and the button (see

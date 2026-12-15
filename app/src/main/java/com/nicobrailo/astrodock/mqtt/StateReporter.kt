@@ -29,6 +29,7 @@ import com.nicobrailo.astrodock.audio.AnnouncementPlayer
 import com.nicobrailo.astrodock.call.CallPeer
 import com.nicobrailo.astrodock.call.CallRouter
 import com.nicobrailo.astrodock.call.CallSettings
+import com.nicobrailo.astrodock.config.ManagedConfig
 import com.nicobrailo.astrodock.call.CallVerb
 import com.nicobrailo.astrodock.call.Calls
 import com.nicobrailo.astrodock.doorbell.Doorbell
@@ -256,14 +257,11 @@ class StateReporter private constructor(private val context: Context) {
         // The screen and the sensors, likewise without MQTT: the record is
         // also broadcast on the device (StateBroadcast)
         watchDevice()
-        // Not part of MqttSettings, since they don't need a new connection:
-        // the record only has to say so
-        val calls = CallSettings.load(context).enabled
-        val audio = MqttSettings.audioAnnouncementsAllowed(context)
-        if ((advertisedCalls != null && calls != advertisedCalls) ||
-            (advertisedAudio != null && audio != advertisedAudio)) {
-            publish(RetainedTopics.AVAILABILITY, availabilityPayload(online = true))
-        }
+        // The settings the broker sets, or the device's own again if the
+        // MQTT tab's switch went off (MANAGED.md)
+        if (ManagedConfig.sync(context)) configApplied()
+        setError(CONFIG_ERROR, ManagedConfig.problem(context))
+        advertiseSettings()
         wakewordChanged(null)
 
         val newSettings = MqttSettings.load(context)
@@ -286,6 +284,27 @@ class StateReporter private constructor(private val context: Context) {
             val stale = checkPrefix(newSettings) ?: return@launch
             if (settings === newSettings) connect(newSettings, stale)
         }
+    }
+
+    // Not part of MqttSettings, since they don't need a new connection: the
+    // availability record only has to say so
+    private fun advertiseSettings() {
+        val calls = CallSettings.load(context).enabled
+        val audio = MqttSettings.audioAnnouncementsAllowed(context)
+        if ((advertisedCalls != null && calls != advertisedCalls) ||
+            (advertisedAudio != null && audio != advertisedAudio)) {
+            publish(RetainedTopics.AVAILABILITY, availabilityPayload(online = true))
+        }
+    }
+
+    // The broker changed some settings. Main thread.
+    private fun configApplied() {
+        setError(CONFIG_ERROR, ManagedConfig.problem(context))
+        advertiseSettings()
+        // The slideshow on screen reads its settings when it appears, so it
+        // is told; one that appears later reads them then. Posted, since a
+        // slideshow appearing applies the config before it listens.
+        mainThread.post { carryOut(Command.SettingsChanged) }
     }
 
     // Set by the slideshow that is on screen; the screensaver and the home
@@ -415,10 +434,27 @@ class StateReporter private constructor(private val context: Context) {
     // topic of ours. QoS 1 and not retained, like a call message: a retained
     // one would be asked again on every reconnect.
 
-    // The wake word was heard and recording id has started. Nothing comes of
-    // it yet but the event: there is no answer to it.
-    fun sendWakewordTriggered(id: Long) {
-        val payload = JSONObject().put("id", id).put("ts", System.currentTimeMillis() / 1000)
+    // The wake word was heard and recording id has started. With it, the 2s
+    // that made the detector fire (ww_trigger_audio_b64, a WAV) and its score
+    // (ww_score), for zmw_homeboard to check the phrase was really said: the
+    // listener waits for its verdict, <prefix>cmd/voice/wakeword
+    // ({"id","accept","heard"}), before it chimes. The trigger is read now,
+    // since the listener deletes it if the verdict is no; it is left for
+    // on_wakeword/recording, which sends it again.
+    fun sendWakewordTriggered(id: Long, trigger: File?, score: Float) {
+        val triggerWav = try {
+            trigger?.readBytes()
+        } catch (e: IOException) {
+            Log.w(TAG, "Can't read the trigger of recording $id", e)
+            null
+        }
+        val payload = JSONObject()
+            .put("id", id)
+            .put("ts", System.currentTimeMillis() / 1000)
+            .put("format", "wav")
+            .put("sample_rate", VOICE_SAMPLE_RATE)
+            .put("ww_score", if (score.isNaN()) JSONObject.NULL else score.toDouble())
+            .put("ww_trigger_audio_b64", triggerWav?.let { Base64.encodeToString(it, Base64.NO_WRAP) } ?: JSONObject.NULL)
         if (!sendEvent(ON_WAKEWORD_TRIGGERED) { payload }) Log.i(TAG, "Can't send the wake word $id: not connected")
     }
 
@@ -813,6 +849,11 @@ class StateReporter private constructor(private val context: Context) {
             // QoS 1 so the call messages keep theirs; the rest are sent at 0,
             // which a subscription can't raise
             client?.subscribe(settings.topicPrefix + Commands.TOPIC_FILTER, CALL_QOS)
+            // Retained, so it comes on every connect. What the last
+            // connection heard may have been about another prefix, and is
+            // forgotten first: posted, so before anything this one hears.
+            mainThread.post { ManagedConfig.forget() }
+            client?.subscribe(settings.topicPrefix + ManagedConfig.TOPIC, CALL_QOS)
             // The devices that can be called. One level, like the homeboard's
             // own listing: a prefix like home/kitchen/ isn't found.
             client?.subscribe("+/" + RetainedTopics.AVAILABILITY, QOS)
@@ -836,6 +877,12 @@ class StateReporter private constructor(private val context: Context) {
         val settings = settings ?: return
         Calls.peerPrefix(topic, RetainedTopics.AVAILABILITY)?.let { prefix ->
             notePeer(prefix, message.payload)
+            return
+        }
+        // Retained on purpose, unlike a command (MANAGED.md)
+        if (topic == settings.topicPrefix + ManagedConfig.TOPIC) {
+            val payload = message.payload.copyOf()
+            mainThread.post { if (ManagedConfig.receive(context, payload)) configApplied() }
             return
         }
         val kind = Commands.kind(topic, settings.topicPrefix)
@@ -927,6 +974,20 @@ class StateReporter private constructor(private val context: Context) {
         CommandKind.VOICE_TRANSCRIPTION -> voiceReply(payload, "text") { id, text -> Command.VoiceTranscription(id, text) }
         // {"id":12,"msg":"Kitchen lights on"}
         CommandKind.VOICE_RESULT -> voiceReply(payload, "msg") { id, msg -> Command.VoiceResult(id, msg) }
+        // {"id":12,"accept":true,"heard":"Hey Jarvis."}, accept false if it
+        // wasn't, and with "error":"stt_timeout" (and accept false) if it
+        // couldn't check; heard and error are optional
+        CommandKind.VOICE_WAKEWORD -> {
+            val json = JSONObject(payload)
+            val id = json.optLong("id", 0)
+            val accept = json.opt("accept")
+            fun text(key: String) = if (json.isNull(key)) null else json.optString(key).trim().ifEmpty { null }
+            if (id <= 0 || accept !is Boolean) {
+                null
+            } else {
+                Command.WakewordVerdict(id, accept, text("heard"), text("error"))
+            }
+        }
         CommandKind.DOORBELL_RING -> {
             val streams = JSONObject(payload).optJSONObject("rtsp_urls")
             val urls = streams?.keys()?.asSequence()?.associateWith { streams.optString(it) }.orEmpty()
@@ -1012,6 +1073,7 @@ class StateReporter private constructor(private val context: Context) {
             is Command.VoiceProcessing -> Voice.processing(command.id)
             is Command.VoiceTranscription -> Voice.transcription(command.id, command.text)
             is Command.VoiceResult -> Voice.result(command.id, command.message)
+            is Command.WakewordVerdict -> Voice.verdict(context, command.id, command.accept, command.heard, command.error)
             // So does the doorbell. Without a viewer or a stream, saying so is
             // all that's left, and that only shows over a slideshow.
             is Command.DoorbellRing -> {
@@ -1145,6 +1207,8 @@ class StateReporter private constructor(private val context: Context) {
                     .put("last_sleep", orNull(portal?.lastSleep?.let { screenChangeJson(it) }))
             )
             .put("night", nightJson(now))
+            // What the broker set, and what of it couldn't be used
+            .put("config", ManagedConfig.report(context))
             .put("errors", JSONArray().apply {
                 for ((source, message) in errors) put(JSONObject().put("source", source).put("message", message))
             })
@@ -1500,6 +1564,7 @@ class StateReporter private constructor(private val context: Context) {
         private const val GATHER_MILLIS = 300L
         // The `errors` source for the Portal's presence detection
         private const val PRESENCE_ERROR = "presence"
+        private const val CONFIG_ERROR = "config"
         // How close to our lockNow() a lock in the log has to be to be ours
         private const val OUR_LOCK_MILLIS = 5_000L
         // How long force_on holds the screen before the usual timeouts resume
